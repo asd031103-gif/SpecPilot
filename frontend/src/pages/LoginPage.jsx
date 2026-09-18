@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import FormField from "../components/FormField";
+import { login } from "../api/auth";
 
 function AuthShell({ children }) {
   return (
@@ -26,8 +27,9 @@ function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (!email || !password) {
@@ -36,12 +38,16 @@ function LoginPage() {
     }
 
     setError("");
+    setSubmitting(true);
 
-    // 나중에 여기서 백엔드 로그인 API 호출
-    console.log("로그인:", {
-      email,
-      password,
-    });
+    try {
+      await login({ email, password });
+      navigate("/mypage");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -99,9 +105,10 @@ function LoginPage() {
 
         <button
           type="submit"
-          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-gray-800 transition-colors"
+          disabled={submitting}
+          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-gray-800 transition-colors disabled:opacity-60"
         >
-          로그인
+          {submitting ? "로그인 중..." : "로그인"}
         </button>
       </form>
 

@@ -1,24 +1,66 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
+import { isLoggedIn } from "./api/session";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import SignupPage from "./pages/SignupPage";
 import MyPage from "./pages/Mypage";
 import ProjectListPage from "./pages/ProjectListPage";
 import ProjectDetailPage from "./pages/ProjectDetailPage";
-import NewProjectModal from "./pages/NewProjectModal";
+
+function RequireAuth({ children }) {
+  return isLoggedIn() ? children : <Navigate to="/login" replace />;
+}
+
+function RequireGuest({ children }) {
+  return isLoggedIn() ? <Navigate to="/mypage" replace /> : children;
+}
 
 function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/signup" element={<SignupPage />} />
-        <Route path="/mypage" element={<MyPage />} />
-        <Route path="/project" element={<ProjectListPage />} />
-        <Route path="/project/:id" element={<ProjectDetailPage />} />
-        <Route path="/newproject" element={<NewProjectModal />} />
+        <Route
+          path="/login"
+          element={
+            <RequireGuest>
+              <LoginPage />
+            </RequireGuest>
+          }
+        />
+        <Route
+          path="/signup"
+          element={
+            <RequireGuest>
+              <SignupPage />
+            </RequireGuest>
+          }
+        />
+        <Route
+          path="/mypage"
+          element={
+            <RequireAuth>
+              <MyPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/project"
+          element={
+            <RequireAuth>
+              <ProjectListPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/project/:id"
+          element={
+            <RequireAuth>
+              <ProjectDetailPage />
+            </RequireAuth>
+          }
+        />
       </Routes>
     </BrowserRouter>
   );

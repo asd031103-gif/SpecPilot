@@ -8,22 +8,29 @@ import { STACKS } from "../data/mockData";
 const fieldInputClass =
   "w-full border border-gray-200 rounded-lg px-4 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 transition-colors";
 
-export default function NewProjectModal({ onClose, onCreate }) {
-  const [name, setName] = useState("게시판 서비스");
-  const [desc, setDesc] = useState("Spring Boot 기반 게시판 서비스");
+export default function NewProjectModal({ onClose, onCreate, submitting = false }) {
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
   const [stack, setStack] = useState("Spring Boot");
   const [fileName, setFileName] = useState(null);
   const fileInputRef = useRef(null);
+  const [requirementsFileName, setRequirementsFileName] = useState(null);
+  const requirementsInputRef = useRef(null);
 
   const handleFile = (e) => {
     const f = e.target.files?.[0];
     if (f) setFileName(f.name);
   };
 
+  const handleRequirementsFile = (e) => {
+    const f = e.target.files?.[0];
+    if (f) setRequirementsFileName(f.name);
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/40 px-4">
-      <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/40 px-4 py-8">
+      <div className="flex w-full max-w-lg max-h-full flex-col rounded-2xl bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between px-6 pt-6">
           <h3 className="text-lg font-semibold text-gray-900">
             새 프로젝트 만들기
           </h3>
@@ -36,7 +43,7 @@ export default function NewProjectModal({ onClose, onCreate }) {
           </button>
         </div>
 
-        <div className="mt-5 space-y-4">
+        <div className="mt-5 min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-1">
           <FormField
             label={
               <>
@@ -82,12 +89,38 @@ export default function NewProjectModal({ onClose, onCreate }) {
 
           <div>
             <label className="mb-1.5 block text-sm text-gray-700">
-              프로젝트 파일 <span className="text-rose-500">*</span>
+              요구사항 문서 <span className="text-rose-500">*</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => requirementsInputRef.current?.click()}
+              className="flex w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-gray-300 bg-gray-50 py-5 text-center hover:bg-gray-100"
+            >
+              <UploadCloud className="h-5 w-5 text-blue-500" />
+              <span className="text-sm font-medium text-blue-600">
+                {requirementsFileName ? requirementsFileName : "기획서 · 요구사항 문서를 업로드하세요"}
+              </span>
+              <span className="text-xs text-gray-400">
+                최대 50MB · PDF, Word, 텍스트, 마크다운
+              </span>
+            </button>
+            <input
+              ref={requirementsInputRef}
+              type="file"
+              accept=".pdf,.doc,.docx,.txt,.md"
+              onChange={handleRequirementsFile}
+              className="hidden"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm text-gray-700">
+              코드 파일 <span className="text-rose-500">*</span>
             </label>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-gray-300 bg-gray-50 py-8 text-center hover:bg-gray-100"
+              className="flex w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-gray-300 bg-gray-50 py-5 text-center hover:bg-gray-100"
             >
               <UploadCloud className="h-5 w-5 text-blue-500" />
               <span className="text-sm font-medium text-blue-600">
@@ -107,18 +140,20 @@ export default function NewProjectModal({ onClose, onCreate }) {
           </div>
         </div>
 
-        <div className="mt-6 flex justify-end gap-2">
+        <div className="mt-4 flex shrink-0 justify-end gap-2 border-t border-gray-100 px-6 py-4">
           <button
             onClick={onClose}
-            className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50"
+            disabled={submitting}
+            className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-60"
           >
             취소
           </button>
           <button
-            onClick={() => onCreate({ name, desc, stack, fileName })}
-            className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
+            onClick={() => onCreate({ name, desc, stack, fileName, requirementsFileName })}
+            disabled={submitting || !name.trim()}
+            className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
           >
-            프로젝트 생성
+            {submitting ? "생성 중..." : "프로젝트 생성"}
           </button>
         </div>
       </div>

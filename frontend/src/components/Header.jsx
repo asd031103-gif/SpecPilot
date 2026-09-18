@@ -1,5 +1,6 @@
-import { Bell, User } from "lucide-react";
+import { ArrowLeft, User } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { isLoggedIn } from "../api/session";
 
 function Logo({ size = "default" }) {
   const dims =
@@ -22,44 +23,38 @@ function Logo({ size = "default" }) {
   );
 }
 
-function Header() {
+function Header({ showBack = false, onBack }) {
   const navigate = useNavigate();
 
   return (
     <header className="w-full bg-white border-b border-gray-100">
       <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-        <button
-          onClick={() => navigate("/")}
-          className="cursor-pointer"
-        >
-          <Logo />
-        </button>
-
         <div className="flex items-center gap-4">
-        <button
-            aria-label="마이페이지 테스트"
-            onClick={() => navigate("/mypage")}
-            className="text-gray-400 hover:text-gray-600 transition-colors"
-            
-          >
-            <User size={20} />
-          </button>
-          <button
-            aria-label="알림"
-            onClick={() => navigate("/project")}
-            className="text-gray-400 hover:text-gray-600 transition-colors"
-          >
-            <Bell size={20} />
-          </button>
+          {showBack && (
+            <button
+              aria-label="뒤로가기"
+              onClick={onBack}
+              className="text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              <ArrowLeft size={20} />
+            </button>
+          )}
 
           <button
-            aria-label="계정"
-            onClick={() => navigate("/login")}
-            className="text-gray-400 hover:text-gray-600 transition-colors"
+            onClick={() => navigate("/")}
+            className="cursor-pointer"
           >
-            <User size={20} />
+            <Logo />
           </button>
         </div>
+
+        <button
+          aria-label="계정"
+          onClick={() => navigate(isLoggedIn() ? "/mypage" : "/login")}
+          className="text-gray-400 hover:text-gray-600 transition-colors"
+        >
+          <User size={20} />
+        </button>
       </div>
     </header>
   );

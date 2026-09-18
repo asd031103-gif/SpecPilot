@@ -1,39 +1,50 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, Search, ChevronDown, Folder, ChevronRight } from "lucide-react";
 import Header from "../components/Header";
 import { StatusBadge, ProgressBar, StatCard } from "../components/ui";
-import { PROJECTS } from "../data/mockData";
+import { STATUS_TONE } from "../data/mockData";
+import { listProjects, createProject } from "../api/projects";
 import NewProjectModal from "./NewProjectModal";
 
 const barTone = (rate) => (rate >= 90 ? "green" : rate >= 40 ? "blue" : "amber");
 
+const formatDate = (isoString) => (isoString ? isoString.slice(0, 10) : "-");
+
 export default function ProjectListPage() {
   const navigate = useNavigate();
-  const [projects, setProjects] = useState(PROJECTS);
+  const [projects, setProjects] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [showModal, setShowModal] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    listProjects()
+      .then(setProjects)
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, []);
 
   const filtered = projects.filter((p) =>
     p.name.toLowerCase().includes(query.toLowerCase())
   );
 
-  const handleCreate = ({ name, stack }) => {
-    const created = {
-      id: `p-${Date.now()}`,
-      name: name || "새 프로젝트",
-      stack: `${stack} · —`,
-      lastAnalysis: "2026-09-10",
-      requirements: 0,
-      files: 0,
-      rate: 0,
-      status: "분석 필요",
-      statusTone: "todo",
-    };
-    PROJECTS.unshift(created);
-    setProjects([...PROJECTS]);
-    setShowModal(false);
-    navigate(`/project/${created.id}`);
+  const handleCreate = async ({ name, desc, stack }) => {
+    setCreating(true);
+    setError("");
+
+    try {
+      const created = await createProject({ name, description: desc, stack });
+      setProjects((prev) => [created, ...prev]);
+      setShowModal(false);
+      navigate(`/project/${created.id}`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
@@ -58,17 +69,29 @@ export default function ProjectListPage() {
           </button>
         </div>
 
+        {error && (
+          <p className="mt-4 text-sm text-red-500">{error}</p>
+        )}
+
         <div className="mt-6 grid grid-cols-4 gap-4">
           <StatCard label="전체 프로젝트" value={String(projects.length)} sub="활성 프로젝트 기준" />
           <StatCard
             label="분석 진행 중"
-            value="1"
+            value={String(projects.filter((p) => p.status === "진행 중").length)}
             sub="Llama-3-8B 백그라운드 구동"
           />
-          <StatCard label="검증 완료" value="1" sub="검증률 100% 도달" />
+          <StatCard
+            label="검증 완료"
+            value={String(projects.filter((p) => p.status === "완료").length)}
+            sub="검증률 100% 도달"
+          />
           <StatCard
             label="평균 검증률"
-            value="76%"
+            value={
+              projects.length
+                ? `${Math.round(projects.reduce((sum, p) => sum + p.rate, 0) / projects.length)}%`
+                : "0%"
+            }
             sub="요구사항 충족도 대비"
             valueClass="text-blue-600"
           />
@@ -96,50 +119,58 @@ export default function ProjectListPage() {
         </div>
 
         <div className="mt-4 space-y-3">
-          {filtered.map((p) => (
-            <div
-              key={p.id}
-              className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-4"
-            >
-              <div className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50">
-                  <Folder className="h-4 w-4 text-blue-500" />
-                </span>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-slate-900">
-                      {p.name}
-                    </span>
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
-                      {p.stack}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-400">
-                    최근 분석 {p.lastAnalysis} · 요구사항 {p.requirements}개 ·
-                    코드 파일 {p.files}개
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-6">
-                <div className="text-right">
-                  <ProgressBar value={p.rate} tone={barTone(p.rate)} />
-                  <p className="mt-1 text-xs text-slate-400">
-                    검증률 {p.rate}%
-                  </p>
-                </div>
-                <StatusBadge tone={p.statusTone}>{p.status}</StatusBadge>
-                <button
-                  onClick={() => navigate(`/project/${p.id}`)}
-                  className="flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  프로젝트 열기
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
+          {loading && (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-white py-12 text-center text-sm text-slate-400">
+              불러오는 중...
             </div>
-          ))}
-          {filtered.length === 0 && (
+          )}
+
+          {!loading &&
+            filtered.map((p) => (
+              <div
+                key={p.id}
+                className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-4"
+              >
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50">
+                    <Folder className="h-4 w-4 text-blue-500" />
+                  </span>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-slate-900">
+                        {p.name}
+                      </span>
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+                        {p.stack}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">
+                      최근 분석 {formatDate(p.createdAt)} · 요구사항 {p.requirements}개 ·
+                      코드 파일 {p.files}개
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-6">
+                  <div className="text-right">
+                    <ProgressBar value={p.rate} tone={barTone(p.rate)} />
+                    <p className="mt-1 text-xs text-slate-400">
+                      검증률 {p.rate}%
+                    </p>
+                  </div>
+                  <StatusBadge tone={STATUS_TONE[p.status] ?? "todo"}>{p.status}</StatusBadge>
+                  <button
+                    onClick={() => navigate(`/project/${p.id}`)}
+                    className="flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    프로젝트 열기
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+
+          {!loading && filtered.length === 0 && (
             <div className="rounded-xl border border-dashed border-slate-200 bg-white py-12 text-center text-sm text-slate-400">
               검색 결과가 없어요.
             </div>
@@ -151,6 +182,7 @@ export default function ProjectListPage() {
         <NewProjectModal
           onClose={() => setShowModal(false)}
           onCreate={handleCreate}
+          submitting={creating}
         />
       )}
     </div>
