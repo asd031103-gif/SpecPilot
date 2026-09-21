@@ -11,6 +11,19 @@ const barTone = (rate) => (rate >= 90 ? "green" : rate >= 40 ? "blue" : "amber")
 
 const formatDate = (isoString) => (isoString ? isoString.slice(0, 10) : "-");
 
+const SORT_OPTIONS = [
+  { key: "recent", label: "최근 업데이트순" },
+  { key: "name", label: "이름순" },
+  { key: "rate", label: "검증률 높은순" },
+];
+
+function sortProjects(projects, sortBy) {
+  const list = [...projects];
+  if (sortBy === "name") return list.sort((a, b) => a.name.localeCompare(b.name));
+  if (sortBy === "rate") return list.sort((a, b) => b.rate - a.rate);
+  return list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+}
+
 export default function ProjectListPage() {
   const navigate = useNavigate();
   const [projects, setProjects] = useState([]);
@@ -19,6 +32,8 @@ export default function ProjectListPage() {
   const [query, setQuery] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [sortBy, setSortBy] = useState("recent");
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
 
   useEffect(() => {
     listProjects()
@@ -27,8 +42,9 @@ export default function ProjectListPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const filtered = projects.filter((p) =>
-    p.name.toLowerCase().includes(query.toLowerCase())
+  const filtered = sortProjects(
+    projects.filter((p) => p.name.toLowerCase().includes(query.toLowerCase())),
+    sortBy
   );
 
   const handleCreate = async ({ name, desc, stack }) => {
@@ -111,10 +127,48 @@ export default function ProjectListPage() {
                 className="w-56 rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-blue-400"
               />
             </div>
-            <button className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
-              최근 업데이트순
-              <ChevronDown className="h-3.5 w-3.5" />
-            </button>
+            <div className="relative">
+              <button
+                onClick={() => setSortMenuOpen((v) => !v)}
+                className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
+              >
+                {SORT_OPTIONS.find((o) => o.key === sortBy)?.label}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${
+                    sortMenuOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {sortMenuOpen && (
+                <>
+                  <button
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    onClick={() => setSortMenuOpen(false)}
+                    className="fixed inset-0 z-10 cursor-default"
+                  />
+                  <div className="absolute right-0 z-20 mt-2 w-40 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                    {SORT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.key}
+                        onClick={() => {
+                          setSortBy(opt.key);
+                          setSortMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center px-3 py-2 text-left text-sm ${
+                          sortBy === opt.key
+                            ? "bg-blue-50 font-medium text-blue-600"
+                            : "text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
 

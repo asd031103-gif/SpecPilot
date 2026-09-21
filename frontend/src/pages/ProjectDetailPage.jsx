@@ -5,28 +5,34 @@ import {
   LayoutGrid,
   FileText,
   Code2,
-  Sparkles,
   CheckCircle2,
   ClipboardList,
   Settings,
   Trash2,
   ChevronDown,
+  Loader2,
+  ChevronRight,
+  RotateCcw,
+  Save,
+  AlertTriangle,
 } from "lucide-react";
 import Header from "../components/Header";
-import { StatCard } from "../components/ui";
+import { StatCard, ResultTone } from "../components/ui";
+import UploadDropzone from "../components/UploadDropzone";
+import PipelineStepper from "../components/PipelineStepper";
 import { SIDE_NAV, STACKS } from "../data/mockData";
 import { getProject, updateProject, deleteProject } from "../api/projects";
+import { useProjectPipeline } from "../hooks/useProjectPipeline";
 
 const ICONS = {
   LayoutGrid,
   FileText,
   Code2,
-  Sparkles,
   CheckCircle2,
   ClipboardList,
 };
 
-function EmptyState({ icon: Icon, title, description, actionLabel }) {
+function EmptyState({ icon: Icon, title, description, actionLabel, onAction }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-200 bg-white py-16 text-center">
       <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100">
@@ -36,9 +42,14 @@ function EmptyState({ icon: Icon, title, description, actionLabel }) {
       <p className="max-w-xs text-xs text-slate-400">{description}</p>
       {actionLabel && (
         <button
-          disabled
-          title="준비 중인 기능입니다"
-          className="mt-1 flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-sm font-medium text-slate-400 cursor-not-allowed"
+          onClick={onAction}
+          disabled={!onAction}
+          title={onAction ? undefined : "준비 중인 기능입니다"}
+          className={`mt-1 flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium ${
+            onAction
+              ? "border border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100"
+              : "border border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed"
+          }`}
         >
           {actionLabel}
         </button>
@@ -47,11 +58,222 @@ function EmptyState({ icon: Icon, title, description, actionLabel }) {
   );
 }
 
+function LoadingPanel({ text }) {
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white py-16 text-center">
+      <Loader2 className="h-6 w-6 animate-spin text-blue-500" />
+      <p className="text-sm text-slate-500">{text}</p>
+    </div>
+  );
+}
+
+function UploadStep({ pipeline }) {
+  const [specFile, setSpecFile] = useState(null);
+  const [codeFile, setCodeFile] = useState(null);
+  const canStart = specFile && codeFile;
+
+  const handleStart = async () => {
+    pipeline.uploadFiles({
+      specFileName: specFile.name,
+      codeFileName: codeFile.name,
+    });
+    await pipeline.runSpecAnalysis();
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-6">
+      <h2 className="text-base font-semibold text-slate-900">
+        기획서와 코드를 업로드하세요
+      </h2>
+      <p className="mt-1 text-sm text-slate-500">
+        업로드가 끝나면 AI가 기획서를 분석해서 구현 요구사항을 추출해요.
+      </p>
+
+      <div className="mt-5 space-y-4">
+        <UploadDropzone
+          label="요구사항 문서"
+          required
+          fileName={specFile?.name}
+          placeholder="기획서 · 요구사항 문서를 업로드하세요"
+          hint="최대 50MB · PDF, Word, 텍스트, 마크다운"
+          accept=".pdf,.doc,.docx,.txt,.md"
+          onFileSelected={setSpecFile}
+        />
+        <UploadDropzone
+          label="코드 파일"
+          required
+          fileName={codeFile?.name}
+          placeholder="ZIP 파일을 업로드하세요"
+          hint="최대 50MB · 소스 코드 디렉토리가 포함된 아카이브"
+          accept=".zip"
+          onFileSelected={setCodeFile}
+        />
+      </div>
+
+      <button
+        onClick={handleStart}
+        disabled={!canStart}
+        className="mt-5 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        업로드하고 요구사항 분석 시작
+      </button>
+    </div>
+  );
+}
+
+function RequirementsChecklist({ pipeline }) {
+  const confirmedCount = pipeline.requirements.filter((r) => r.confirmed).length;
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">
+            추출된 요구사항
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            항목을 확인하고, 필요하면 내용을 직접 수정하세요.
+          </p>
+        </div>
+        <span className="text-sm text-slate-400">
+          {confirmedCount}/{pipeline.requirements.length} 확인됨
+        </span>
+      </div>
+
+      <ul className="mt-4 space-y-2">
+        {pipeline.requirements.map((req) => (
+          <li
+            key={req.id}
+            className="flex items-start gap-3 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2.5"
+          >
+            <input
+              type="checkbox"
+              checked={req.confirmed}
+              onChange={() => pipeline.toggleRequirementConfirmed(req.id)}
+              className="mt-1.5 h-4 w-4 shrink-0 accent-blue-600"
+            />
+            <input
+              value={req.text}
+              onChange={(e) => pipeline.editRequirementText(req.id, e.target.value)}
+              className={`w-full bg-transparent text-sm outline-none ${
+                req.confirmed ? "text-slate-400 line-through" : "text-slate-700"
+              }`}
+            />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ComparisonResults({ pipeline, onGoToNav }) {
+  const [expandedId, setExpandedId] = useState(null);
+
+  const rows = pipeline.requirements.map((req) => ({
+    requirement: req,
+    result: pipeline.comparisonResults.find((r) => r.requirementId === req.id),
+  }));
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-6">
+      <h2 className="text-base font-semibold text-slate-900">
+        요구사항별 구현 상태
+      </h2>
+      <p className="mt-1 text-sm text-slate-500">
+        문제가 있는 항목을 클릭하면 근거가 되는 코드를 볼 수 있어요.
+      </p>
+
+      <ul className="mt-4 divide-y divide-slate-100">
+        {rows.map(({ requirement, result }) => {
+          const expanded = expandedId === requirement.id;
+          return (
+            <li key={requirement.id} className="py-3">
+              <button
+                onClick={() => setExpandedId(expanded ? null : requirement.id)}
+                className="flex w-full items-center justify-between gap-3 text-left"
+              >
+                <span className="text-sm text-slate-700">{requirement.text}</span>
+                <span className="flex shrink-0 items-center gap-2">
+                  {result && <ResultTone tone={result.status}>
+                    {{ done: "구현됨", partial: "부분구현", missing: "미구현" }[result.status]}
+                  </ResultTone>}
+                  <ChevronDown
+                    className={`h-4 w-4 text-slate-400 transition-transform ${
+                      expanded ? "rotate-180" : ""
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {expanded && result && (
+                <div className="mt-3 rounded-lg bg-slate-50 p-4">
+                  <p className="text-xs text-slate-500">{result.explanation}</p>
+                  <p className="mt-2 text-xs font-medium text-slate-400">
+                    {result.file}
+                  </p>
+                  <pre className="mt-1 overflow-x-auto rounded-md bg-slate-900 p-3 text-xs text-slate-100">
+                    <code>{result.snippet}</code>
+                  </pre>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      <button
+        onClick={() => onGoToNav("tests")}
+        className="mt-5 flex items-center gap-1 text-sm font-medium text-blue-600 hover:text-blue-700"
+      >
+        테스트 사양서 생성하러 가기
+        <ChevronRight className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function TestCasesList({ pipeline }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-6">
+      <h2 className="text-base font-semibold text-slate-900">
+        생성된 테스트 사양
+      </h2>
+      <p className="mt-1 text-sm text-slate-500">
+        검증 결과를 바탕으로 자동 생성된 테스트 케이스예요.
+      </p>
+
+      <ul className="mt-4 space-y-3">
+        {pipeline.testCases.map((test) => {
+          const requirement = pipeline.requirements.find(
+            (r) => r.id === test.requirementId
+          );
+          return (
+            <li
+              key={test.id}
+              className="rounded-lg border border-slate-100 bg-slate-50/60 p-4"
+            >
+              <p className="text-sm font-medium text-slate-800">{test.title}</p>
+              <p className="mt-1 text-sm text-slate-500">{test.description}</p>
+              {requirement && (
+                <p className="mt-2 text-xs text-slate-400">
+                  관련 요구사항: {requirement.text}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export default function ProjectDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const [activeNav, setActiveNav] = useState("dashboard");
-  const [question, setQuestion] = useState("");
+  const pipeline = useProjectPipeline(id);
+  const [activeNav, setActiveNav] = useState(() =>
+    pipeline.stage === "idle" ? "requirements" : "dashboard"
+  );
   const [project, setProject] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -151,9 +373,26 @@ export default function ProjectDetailPage() {
     );
   }
 
-  const analyzed = project.rate > 0;
-  const hasRequirementsResult = project.requirements > 0;
-  const hasCodeResult = project.files > 0;
+  const requirementsReady = [
+    "requirements_ready",
+    "comparing",
+    "compared",
+    "generating_tests",
+    "tests_ready",
+  ].includes(pipeline.stage);
+  const compared = ["compared", "generating_tests", "tests_ready"].includes(
+    pipeline.stage
+  );
+  const testsReady = pipeline.stage === "tests_ready";
+
+  const doneCount = pipeline.comparisonResults.filter((r) => r.status === "done").length;
+  const partialCount = pipeline.comparisonResults.filter((r) => r.status === "partial").length;
+  const missingCount = pipeline.comparisonResults.filter((r) => r.status === "missing").length;
+  const rate = compared
+    ? Math.round((doneCount / pipeline.comparisonResults.length) * 100)
+    : project.rate;
+  const requirementsCount = pipeline.requirements.length || project.requirements;
+  const filesCount = pipeline.codeFileName ? 1 : project.files;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -209,44 +448,26 @@ export default function ProjectDetailPage() {
           <h1 className="text-2xl font-semibold text-slate-900">
             {project.name}
           </h1>
-          <div className="mt-1 flex items-center justify-between">
-            <p className="text-sm text-slate-500">
-              프로젝트의 요구사항과 코드를 분석하고 AI를 통해 구현 상태를
-              검증하세요.
-            </p>
-            <div className="flex shrink-0 gap-2">
-              <button
-                disabled
-                title="준비 중인 기능입니다"
-                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-300 cursor-not-allowed"
-              >
-                코드 분석
-              </button>
-              <button
-                disabled
-                title="준비 중인 기능입니다"
-                className="rounded-lg bg-blue-200 px-4 py-2 text-sm font-medium text-white cursor-not-allowed"
-              >
-                요구사항 분석
-              </button>
-            </div>
-          </div>
+          <p className="mt-1 text-sm text-slate-500">
+            프로젝트의 요구사항과 코드를 분석하고 AI를 통해 구현 상태를
+            검증하세요.
+          </p>
 
           <div className="mt-6 grid grid-cols-3 gap-4">
             <StatCard
               label="분석된 요구사항"
-              value={`${project.requirements}개`}
-              sub={analyzed ? "최근 분석 기준" : "분석 전"}
+              value={`${requirementsCount}개`}
+              sub={requirementsReady ? "최근 분석 기준" : "분석 전"}
             />
             <StatCard
-              label="전체 코드 파일"
-              value={`${project.files}개`}
-              sub={analyzed ? "최근 분석 기준" : "분석 전"}
+              label="업로드된 코드"
+              value={filesCount ? "업로드됨" : "없음"}
+              sub={pipeline.codeFileName ?? "코드 파일 미업로드"}
             />
             <StatCard
               label="전체 구현 검증률"
-              value={`${project.rate}%`}
-              sub={analyzed ? "최근 분석 기준" : "분석 전"}
+              value={`${rate}%`}
+              sub={compared ? "최근 분석 기준" : "분석 전"}
               valueClass="text-blue-600"
             />
           </div>
@@ -255,141 +476,177 @@ export default function ProjectDetailPage() {
             <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-slate-900">
+                  진행 단계
+                </h2>
+                {pipeline.stage !== "idle" && (
+                  <button
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "진행 상태를 초기화하고 처음부터 다시 시작할까요?"
+                        )
+                      ) {
+                        pipeline.resetPipeline();
+                        setActiveNav("requirements");
+                      }
+                    }}
+                    className="flex items-center gap-1 text-xs text-slate-400 hover:text-slate-600"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    처음부터 다시
+                  </button>
+                )}
+              </div>
+              <div className="mt-4">
+                <PipelineStepper stage={pipeline.stage} />
+              </div>
+            </div>
+          )}
+
+          {activeNav === "dashboard" && (
+            <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold text-slate-900">
                   검증 진행률
                 </h2>
                 <span className="text-2xl font-semibold text-blue-600">
-                  {project.rate}%
+                  {rate}%
                 </span>
               </div>
-              {analyzed ? (
-                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full bg-blue-600"
-                    style={{ width: `${project.rate}%` }}
-                  />
-                </div>
+              {compared ? (
+                <>
+                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-blue-600"
+                      style={{ width: `${rate}%` }}
+                    />
+                  </div>
+                  <div className="mt-4 flex gap-4 text-sm">
+                    <span className="text-emerald-600">구현됨 {doneCount}</span>
+                    <span className="text-amber-600">부분구현 {partialCount}</span>
+                    <span className="text-rose-600">미구현 {missingCount}</span>
+                  </div>
+                </>
               ) : (
                 <p className="mt-2 text-sm text-slate-400">
-                  아직 분석이 실행되지 않았어요. 요구사항 분석과 코드 분석을
-                  먼저 실행해 주세요.
+                  아직 분석이 실행되지 않았어요. 요구사항 분석과 코드 비교
+                  검증을 먼저 실행해 주세요.
                 </p>
               )}
             </div>
           )}
 
-          {activeNav === "dashboard" && (
-            <div className="mt-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-slate-900">
-                  최근 검증 결과
-                </h2>
-                <button
-                  disabled
-                  title="준비 중인 기능입니다"
-                  className="text-sm text-slate-300 cursor-not-allowed"
-                >
-                  전체 보기
-                </button>
-              </div>
-              <div className="mt-3">
-                <EmptyState
-                  icon={CheckCircle2}
-                  title="아직 검증 결과가 없어요"
-                  description="요구사항 분석과 코드 분석을 실행하면 검증 결과가 여기에 표시돼요."
-                />
-              </div>
-            </div>
-          )}
-
           {activeNav === "requirements" && (
             <div className="mt-6">
-              <EmptyState
-                icon={FileText}
-                title={
-                  hasRequirementsResult
-                    ? "최근 분석된 요구사항이에요"
-                    : "아직 분석된 요구사항이 없어요"
-                }
-                description={
-                  hasRequirementsResult
-                    ? "업로드한 요구사항 문서에서 구조화한 요구사항 목록이 여기에 표시돼요. 문서가 바뀌었다면 다시 분석을 요청하세요."
-                    : "업로드한 요구사항 문서를 분석하면 구조화된 요구사항 목록이 여기에 표시돼요. 이후 언제든 다시 분석을 요청할 수 있어요."
-                }
-                actionLabel={
-                  hasRequirementsResult ? "요구사항 다시 분석 요청" : "요구사항 분석 실행"
-                }
-              />
+              {pipeline.stage === "idle" && <UploadStep pipeline={pipeline} />}
+              {pipeline.stage === "analyzing" && (
+                <LoadingPanel text="기획서를 분석하고 요구사항을 추출하는 중이에요..." />
+              )}
+              {requirementsReady && <RequirementsChecklist pipeline={pipeline} />}
             </div>
           )}
 
           {activeNav === "code" && (
             <div className="mt-6">
-              <EmptyState
-                icon={Code2}
-                title={
-                  hasCodeResult
-                    ? "최근 분석된 코드 구조예요"
-                    : "아직 분석된 코드가 없어요"
-                }
-                description={
-                  hasCodeResult
-                    ? "업로드한 코드를 파일·모듈 단위로 나눈 구조가 여기에 표시돼요. 요구사항과 대조하기 전에 먼저 구조를 확인하세요. 코드가 바뀌었다면 다시 분석을 요청하세요."
-                    : "업로드한 코드를 파일·모듈 단위로 나눠서 보여주는 화면이에요. 요구사항과 코드를 대조하기 전에 먼저 이 화면에서 코드 구조를 확인하게 돼요."
-                }
-                actionLabel={hasCodeResult ? "코드 다시 분석 요청" : "코드 분석 실행"}
-              />
-            </div>
-          )}
-
-          {activeNav === "pilot" && (
-            <div className="mt-6 rounded-xl border border-slate-200 bg-blue-50/40 p-6">
-              <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-100">
-                  <Sparkles className="h-4 w-4 text-blue-600" />
-                </span>
-                <h2 className="text-base font-semibold text-slate-900">
-                  AI Pilot
-                </h2>
-              </div>
-              <p className="mt-2 text-sm text-slate-500">
-                프로젝트 코드와 정의된 요구사항을 바탕으로 궁금한 구현 상태에
-                대해 질문하세요. AI가 클래스 분석과 호출 흐름을 파악하여
-                알려드립니다.
-              </p>
-              <input
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                disabled
-                placeholder="AI Pilot은 준비 중인 기능입니다"
-                className="mt-4 w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-400 outline-none"
-              />
-              <button
-                disabled
-                title="준비 중인 기능입니다"
-                className="mt-3 text-sm font-medium text-blue-300 cursor-not-allowed"
-              >
-                AI Pilot 열기 →
-              </button>
+              {pipeline.codeFileName ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-6">
+                  <h2 className="text-base font-semibold text-slate-900">
+                    업로드된 코드
+                  </h2>
+                  <p className="mt-2 text-sm text-slate-500">
+                    {pipeline.codeFileName}
+                  </p>
+                  <p className="mt-4 text-xs text-slate-400">
+                    코드와 요구사항의 대조 결과는 '검증 결과' 메뉴에서 확인할 수 있어요.
+                  </p>
+                </div>
+              ) : (
+                <EmptyState
+                  icon={Code2}
+                  title="아직 업로드된 코드가 없어요"
+                  description="요구사항 분석 메뉴에서 기획서와 함께 코드를 업로드하세요."
+                  actionLabel="요구사항 분석으로 이동"
+                  onAction={() => setActiveNav("requirements")}
+                />
+              )}
             </div>
           )}
 
           {activeNav === "results" && (
             <div className="mt-6">
-              <EmptyState
-                icon={CheckCircle2}
-                title="아직 검증 결과가 없어요"
-                description="요구사항 분석과 코드 분석을 실행하면 검증 결과가 여기에 표시돼요."
-              />
+              {!requirementsReady && (
+                <EmptyState
+                  icon={CheckCircle2}
+                  title="먼저 요구사항 분석을 완료하세요"
+                  description="코드 비교 검증은 요구사항 체크리스트가 준비된 다음에 실행할 수 있어요."
+                  actionLabel="요구사항 분석으로 이동"
+                  onAction={() => setActiveNav("requirements")}
+                />
+              )}
+
+              {requirementsReady && pipeline.stage === "requirements_ready" && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
+                  <CheckCircle2 className="mx-auto h-8 w-8 text-blue-400" />
+                  <h2 className="mt-3 text-base font-semibold text-slate-900">
+                    요구사항과 코드를 비교할 준비가 됐어요
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    업로드한 코드를 기준으로 각 요구사항의 구현 상태를 판정합니다.
+                  </p>
+                  <button
+                    onClick={() => pipeline.runCodeComparison()}
+                    className="mt-4 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
+                  >
+                    코드 비교 검증 시작
+                  </button>
+                </div>
+              )}
+
+              {pipeline.stage === "comparing" && (
+                <LoadingPanel text="요구사항과 코드를 비교해서 구현 상태를 판정하는 중이에요..." />
+              )}
+
+              {compared && (
+                <ComparisonResults pipeline={pipeline} onGoToNav={setActiveNav} />
+              )}
             </div>
           )}
 
           {activeNav === "tests" && (
             <div className="mt-6">
-              <EmptyState
-                icon={ClipboardList}
-                title="아직 생성된 테스트 케이스가 없어요"
-                description="검증이 완료되면 테스트 사양서가 여기에 자동 생성돼요."
-              />
+              {!compared && (
+                <EmptyState
+                  icon={ClipboardList}
+                  title="먼저 코드 비교 검증을 완료하세요"
+                  description="검증 결과가 나온 다음에 테스트 사양서를 생성할 수 있어요."
+                  actionLabel="검증 결과로 이동"
+                  onAction={() => setActiveNav("results")}
+                />
+              )}
+
+              {pipeline.stage === "compared" && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
+                  <ClipboardList className="mx-auto h-8 w-8 text-blue-400" />
+                  <h2 className="mt-3 text-base font-semibold text-slate-900">
+                    테스트 사양서를 생성할 수 있어요
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    검증 결과를 바탕으로 테스트 케이스를 자동 생성합니다.
+                  </p>
+                  <button
+                    onClick={() => pipeline.runTestGeneration()}
+                    className="mt-4 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
+                  >
+                    테스트 사양 생성
+                  </button>
+                </div>
+              )}
+
+              {pipeline.stage === "generating_tests" && (
+                <LoadingPanel text="검증 결과를 바탕으로 테스트 사양서를 생성하는 중이에요..." />
+              )}
+
+              {testsReady && <TestCasesList pipeline={pipeline} />}
             </div>
           )}
 
@@ -397,86 +654,116 @@ export default function ProjectDetailPage() {
             <div className="mt-6 space-y-6">
               <form
                 onSubmit={handleSaveSettings}
-                className="rounded-xl border border-slate-200 bg-white p-6"
+                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
               >
-                <h2 className="text-base font-semibold text-slate-900">
-                  프로젝트 정보
-                </h2>
-
-                <div className="mt-4 space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50">
+                    <Settings className="h-4 w-4 text-blue-600" />
+                  </span>
                   <div>
-                    <label className="mb-1.5 block text-sm text-slate-700">
+                    <h2 className="text-base font-semibold text-slate-900">
+                      프로젝트 정보
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      이름, 설명, 기술 스택을 수정할 수 있어요.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-6 space-y-5">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-slate-700">
                       프로젝트 이름
                     </label>
                     <input
                       value={settingsName}
                       onChange={(e) => setSettingsName(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-400"
+                      className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-sm text-slate-700">
-                      설명
-                    </label>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-sm font-medium text-slate-700">
+                        설명
+                      </label>
+                      <span className="text-xs text-slate-300">
+                        {settingsDesc.length}/300
+                      </span>
+                    </div>
                     <textarea
                       value={settingsDesc}
-                      onChange={(e) => setSettingsDesc(e.target.value)}
+                      onChange={(e) => setSettingsDesc(e.target.value.slice(0, 300))}
                       rows={3}
-                      className="w-full resize-none rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-400"
+                      className="w-full resize-none rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-sm text-slate-700">
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
                       기술 스택
                     </label>
-                    <div className="relative">
-                      <select
-                        value={settingsStack}
-                        onChange={(e) => setSettingsStack(e.target.value)}
-                        className="w-full appearance-none rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-400"
-                      >
-                        {STACKS.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <div className="flex flex-wrap gap-2">
+                      {STACKS.map((s) => (
+                        <button
+                          type="button"
+                          key={s}
+                          onClick={() => setSettingsStack(s)}
+                          className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
+                            settingsStack === s
+                              ? "border-blue-600 bg-blue-600 text-white"
+                              : "border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:bg-blue-50"
+                          }`}
+                        >
+                          {s}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </div>
 
                 {settingsError && (
-                  <p className="mt-4 text-sm text-red-500">{settingsError}</p>
+                  <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">
+                    {settingsError}
+                  </p>
                 )}
 
-                <div className="mt-5 flex items-center gap-3">
+                <div className="mt-6 flex items-center gap-3 border-t border-slate-100 pt-5">
                   <button
                     type="submit"
                     disabled={savingSettings}
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                    className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                   >
+                    <Save className="h-4 w-4" />
                     {savingSettings ? "저장 중..." : "변경사항 저장"}
                   </button>
                   {savedJustNow && (
-                    <span className="text-sm text-emerald-600">저장됐어요</span>
+                    <span className="flex items-center gap-1 text-sm font-medium text-emerald-600">
+                      <CheckCircle2 className="h-4 w-4" />
+                      저장됐어요
+                    </span>
                   )}
                 </div>
               </form>
 
-              <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-6">
-                <h2 className="text-base font-semibold text-rose-700">
-                  위험 구역
-                </h2>
-                <p className="mt-1 text-sm text-rose-600/80">
-                  프로젝트를 삭제하면 모든 데이터가 사라지고 되돌릴 수 없어요.
-                </p>
+              <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-6">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-100">
+                    <AlertTriangle className="h-4 w-4 text-rose-600" />
+                  </span>
+                  <div>
+                    <h2 className="text-base font-semibold text-rose-700">
+                      위험 구역
+                    </h2>
+                    <p className="text-xs text-rose-600/70">
+                      프로젝트를 삭제하면 모든 데이터가 사라지고 되돌릴 수 없어요.
+                    </p>
+                  </div>
+                </div>
                 <button
                   onClick={handleDeleteProject}
                   disabled={deleting}
-                  className="mt-4 flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                  className="mt-4 flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-4 py-2.5 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Trash2 className="h-4 w-4" />
                   {deleting ? "삭제 중..." : "프로젝트 삭제"}
