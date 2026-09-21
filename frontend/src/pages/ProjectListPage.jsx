@@ -2,26 +2,22 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, Search, ChevronDown, Folder, ChevronRight } from "lucide-react";
 import Header from "../components/Header";
-import { StatusBadge, ProgressBar, StatCard } from "../components/ui";
-import { STATUS_TONE } from "../data/mockData";
-import { listProjects, createProject } from "../api/projects";
+import { StatusBadge, StatCard } from "../components/ui";
+import { PROJECT_STATUS_LABEL, PROJECT_STATUS_TONE } from "../data/mockData";
+import { listProjects } from "../api/analysis";
 import NewProjectModal from "./NewProjectModal";
-
-const barTone = (rate) => (rate >= 90 ? "green" : rate >= 40 ? "blue" : "amber");
 
 const formatDate = (isoString) => (isoString ? isoString.slice(0, 10) : "-");
 
 const SORT_OPTIONS = [
-  { key: "recent", label: "최근 업데이트순" },
+  { key: "recent", label: "최근 생성순" },
   { key: "name", label: "이름순" },
-  { key: "rate", label: "검증률 높은순" },
 ];
 
 function sortProjects(projects, sortBy) {
   const list = [...projects];
   if (sortBy === "name") return list.sort((a, b) => a.name.localeCompare(b.name));
-  if (sortBy === "rate") return list.sort((a, b) => b.rate - a.rate);
-  return list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  return list.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 }
 
 export default function ProjectListPage() {
@@ -31,7 +27,6 @@ export default function ProjectListPage() {
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [showModal, setShowModal] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [sortBy, setSortBy] = useState("recent");
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
 
@@ -47,20 +42,11 @@ export default function ProjectListPage() {
     sortBy
   );
 
-  const handleCreate = async ({ name, desc, stack }) => {
-    setCreating(true);
-    setError("");
+  const totalCost = projects.reduce((sum, p) => sum + (p.usage?.total_cost_usd ?? 0), 0);
 
-    try {
-      const created = await createProject({ name, description: desc, stack });
-      setProjects((prev) => [created, ...prev]);
-      setShowModal(false);
-      navigate(`/project/${created.id}`);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setCreating(false);
-    }
+  const handleCreate = ({ name }) => {
+    setShowModal(false);
+    navigate("/project/new", { state: { name } });
   };
 
   return (
@@ -89,26 +75,17 @@ export default function ProjectListPage() {
           <p className="mt-4 text-sm text-red-500">{error}</p>
         )}
 
-        <div className="mt-6 grid grid-cols-4 gap-4">
-          <StatCard label="전체 프로젝트" value={String(projects.length)} sub="활성 프로젝트 기준" />
+        <div className="mt-6 grid grid-cols-3 gap-4">
+          <StatCard label="전체 프로젝트" value={String(projects.length)} sub="내 계정 기준" />
           <StatCard
             label="분석 진행 중"
-            value={String(projects.filter((p) => p.status === "진행 중").length)}
-            sub="Llama-3-8B 백그라운드 구동"
+            value={String(projects.filter((p) => p.status === "running").length)}
+            sub="파이프라인 실행 중"
           />
           <StatCard
-            label="검증 완료"
-            value={String(projects.filter((p) => p.status === "완료").length)}
-            sub="검증률 100% 도달"
-          />
-          <StatCard
-            label="평균 검증률"
-            value={
-              projects.length
-                ? `${Math.round(projects.reduce((sum, p) => sum + p.rate, 0) / projects.length)}%`
-                : "0%"
-            }
-            sub="요구사항 충족도 대비"
+            label="완료"
+            value={String(projects.filter((p) => p.status === "done").length)}
+            sub="검증까지 끝난 프로젝트"
             valueClass="text-blue-600"
           />
         </div>
@@ -190,29 +167,22 @@ export default function ProjectListPage() {
                     <Folder className="h-4 w-4 text-blue-500" />
                   </span>
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-slate-900">
-                        {p.name}
-                      </span>
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
-                        {p.stack}
-                      </span>
-                    </div>
+                    <span className="font-medium text-slate-900">
+                      {p.name}
+                    </span>
                     <p className="mt-1 text-xs text-slate-400">
-                      최근 분석 {formatDate(p.createdAt)} · 요구사항 {p.requirements}개 ·
-                      코드 파일 {p.files}개
+                      생성일 {formatDate(p.created_at)}
+                      {p.status === "running" && p.progress?.message
+                        ? ` · ${p.progress.message} (${p.progress.done}/${p.progress.total})`
+                        : ""}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-6">
-                  <div className="text-right">
-                    <ProgressBar value={p.rate} tone={barTone(p.rate)} />
-                    <p className="mt-1 text-xs text-slate-400">
-                      검증률 {p.rate}%
-                    </p>
-                  </div>
-                  <StatusBadge tone={STATUS_TONE[p.status] ?? "todo"}>{p.status}</StatusBadge>
+                  <StatusBadge tone={PROJECT_STATUS_TONE[p.status] ?? "todo"}>
+                    {PROJECT_STATUS_LABEL[p.status] ?? p.status}
+                  </StatusBadge>
                   <button
                     onClick={() => navigate(`/project/${p.id}`)}
                     className="flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
@@ -230,14 +200,16 @@ export default function ProjectListPage() {
             </div>
           )}
         </div>
+
+        {!loading && projects.length > 0 && (
+          <p className="mt-4 text-right text-xs text-slate-400">
+            누적 LLM 호출 비용 ${totalCost.toFixed(4)}
+          </p>
+        )}
       </main>
 
       {showModal && (
-        <NewProjectModal
-          onClose={() => setShowModal(false)}
-          onCreate={handleCreate}
-          submitting={creating}
-        />
+        <NewProjectModal onClose={() => setShowModal(false)} onCreate={handleCreate} />
       )}
     </div>
   );

@@ -6,13 +6,15 @@ import Footer from "../components/Footer";
 import { getUser, updateUser } from "../api/session";
 import { logout } from "../api/auth";
 import { updateProfile } from "../api/users";
-import { listProjects } from "../api/projects";
+import { listProjects } from "../api/analysis";
+import { PROJECT_STATUS_LABEL } from "../data/mockData";
 import ChangePasswordModal from "./ChangePasswordModal";
 
 const STATUS_STYLES = {
-  "완료": "bg-green-50 text-green-600",
-  "진행 중": "bg-indigo-50 text-indigo-600",
-  "분석 필요": "bg-amber-50 text-amber-600",
+  done: "bg-green-50 text-green-600",
+  running: "bg-indigo-50 text-indigo-600",
+  created: "bg-amber-50 text-amber-600",
+  error: "bg-rose-50 text-rose-600",
 };
 
 const formatDate = (isoString) => (isoString ? isoString.slice(0, 10) : "-");
@@ -30,25 +32,16 @@ function ProjectCard({ project }) {
         <div className="min-w-0">
           <p className="text-sm font-medium text-gray-900 truncate">{project.name}</p>
           <p className="text-xs text-gray-400 mt-0.5">
-            최근 분석 {formatDate(project.createdAt)} · 요구사항 {project.requirements}개
+            생성일 {formatDate(project.created_at)}
           </p>
         </div>
       </div>
 
       <div className="flex items-center gap-4 shrink-0">
-        <div className="hidden sm:flex items-center gap-2 w-32">
-          <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-indigo-500 rounded-full"
-              style={{ width: `${project.rate}%` }}
-            />
-          </div>
-          <span className="text-xs text-gray-400 w-8 text-right">{project.rate}%</span>
-        </div>
         <span
-          className={`text-xs font-medium px-2.5 py-1 rounded-full ${STATUS_STYLES[project.status] ?? STATUS_STYLES["분석 필요"]}`}
+          className={`text-xs font-medium px-2.5 py-1 rounded-full ${STATUS_STYLES[project.status] ?? STATUS_STYLES.created}`}
         >
-          {project.status}
+          {PROJECT_STATUS_LABEL[project.status] ?? project.status}
         </span>
         <ChevronRight size={16} className="text-gray-300" />
       </div>

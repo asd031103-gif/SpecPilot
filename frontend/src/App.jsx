@@ -6,6 +6,7 @@ import LoginPage from "./pages/LoginPage";
 import SignupPage from "./pages/SignupPage";
 import MyPage from "./pages/Mypage";
 import ProjectListPage from "./pages/ProjectListPage";
+import NewProjectUploadPage from "./pages/NewProjectUploadPage";
 import ProjectDetailPage from "./pages/ProjectDetailPage";
 
 function RequireAuth({ children }) {
@@ -50,6 +51,14 @@ function App() {
           element={
             <RequireAuth>
               <ProjectListPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/project/new"
+          element={
+            <RequireAuth>
+              <NewProjectUploadPage />
             </RequireAuth>
           }
         />

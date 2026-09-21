@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Folder,
@@ -11,18 +11,20 @@ import {
   Trash2,
   ChevronDown,
   Loader2,
-  ChevronRight,
-  RotateCcw,
   Save,
   AlertTriangle,
+  Download,
 } from "lucide-react";
 import Header from "../components/Header";
 import { StatCard, ResultTone } from "../components/ui";
-import UploadDropzone from "../components/UploadDropzone";
 import PipelineStepper from "../components/PipelineStepper";
-import { SIDE_NAV, STACKS } from "../data/mockData";
-import { getProject, updateProject, deleteProject } from "../api/projects";
-import { useProjectPipeline } from "../hooks/useProjectPipeline";
+import {
+  PROJECT_STATUS_LABEL,
+  VERIFICATION_STATUS_TONE,
+  SIDE_NAV,
+} from "../data/mockData";
+import { updateProject, deleteProject, getEvidence, downloadTestSpec } from "../api/analysis";
+import { useAnalysisProject } from "../hooks/useAnalysisProject";
 
 const ICONS = {
   LayoutGrid,
@@ -43,13 +45,7 @@ function EmptyState({ icon: Icon, title, description, actionLabel, onAction }) {
       {actionLabel && (
         <button
           onClick={onAction}
-          disabled={!onAction}
-          title={onAction ? undefined : "준비 중인 기능입니다"}
-          className={`mt-1 flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium ${
-            onAction
-              ? "border border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100"
-              : "border border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed"
-          }`}
+          className="mt-1 flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-600 hover:bg-blue-100"
         >
           {actionLabel}
         </button>
@@ -67,98 +63,28 @@ function LoadingPanel({ text }) {
   );
 }
 
-function UploadStep({ pipeline }) {
-  const [specFile, setSpecFile] = useState(null);
-  const [codeFile, setCodeFile] = useState(null);
-  const canStart = specFile && codeFile;
-
-  const handleStart = async () => {
-    pipeline.uploadFiles({
-      specFileName: specFile.name,
-      codeFileName: codeFile.name,
-    });
-    await pipeline.runSpecAnalysis();
-  };
-
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6">
-      <h2 className="text-base font-semibold text-slate-900">
-        기획서와 코드를 업로드하세요
-      </h2>
-      <p className="mt-1 text-sm text-slate-500">
-        업로드가 끝나면 AI가 기획서를 분석해서 구현 요구사항을 추출해요.
-      </p>
-
-      <div className="mt-5 space-y-4">
-        <UploadDropzone
-          label="요구사항 문서"
-          required
-          fileName={specFile?.name}
-          placeholder="기획서 · 요구사항 문서를 업로드하세요"
-          hint="최대 50MB · PDF, Word, 텍스트, 마크다운"
-          accept=".pdf,.doc,.docx,.txt,.md"
-          onFileSelected={setSpecFile}
-        />
-        <UploadDropzone
-          label="코드 파일"
-          required
-          fileName={codeFile?.name}
-          placeholder="ZIP 파일을 업로드하세요"
-          hint="최대 50MB · 소스 코드 디렉토리가 포함된 아카이브"
-          accept=".zip"
-          onFileSelected={setCodeFile}
-        />
-      </div>
-
-      <button
-        onClick={handleStart}
-        disabled={!canStart}
-        className="mt-5 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        업로드하고 요구사항 분석 시작
-      </button>
-    </div>
-  );
-}
-
-function RequirementsChecklist({ pipeline }) {
-  const confirmedCount = pipeline.requirements.filter((r) => r.confirmed).length;
-
+function RequirementsOverview({ requirementsData }) {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-6">
       <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">
-            추출된 요구사항
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            항목을 확인하고, 필요하면 내용을 직접 수정하세요.
-          </p>
-        </div>
-        <span className="text-sm text-slate-400">
-          {confirmedCount}/{pipeline.requirements.length} 확인됨
-        </span>
+        <h2 className="text-base font-semibold text-slate-900">추출된 요구사항</h2>
+        <span className="text-sm text-slate-400">{requirementsData.summary.total}개</span>
       </div>
-
       <ul className="mt-4 space-y-2">
-        {pipeline.requirements.map((req) => (
+        {requirementsData.requirements.map((req) => (
           <li
             key={req.id}
-            className="flex items-start gap-3 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2.5"
+            className="rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2.5"
           >
-            <input
-              type="checkbox"
-              checked={req.confirmed}
-              onChange={() => pipeline.toggleRequirementConfirmed(req.id)}
-              className="mt-1.5 h-4 w-4 shrink-0 accent-blue-600"
-            />
-            <input
-              value={req.text}
-              onChange={(e) => pipeline.editRequirementText(req.id, e.target.value)}
-              className={`w-full bg-transparent text-sm outline-none ${
-                req.confirmed ? "text-slate-400 line-through" : "text-slate-700"
-              }`}
-            />
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-slate-800">{req.feature}</span>
+              <ResultTone tone={VERIFICATION_STATUS_TONE[req.status] ?? "missing"}>
+                {req.status}
+              </ResultTone>
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              {req.condition} → {req.action}
+            </p>
           </li>
         ))}
       </ul>
@@ -166,37 +92,80 @@ function RequirementsChecklist({ pipeline }) {
   );
 }
 
-function ComparisonResults({ pipeline, onGoToNav }) {
-  const [expandedId, setExpandedId] = useState(null);
+function EvidenceSnippet({ evidence }) {
+  return (
+    <div className="mt-2">
+      <p className="text-xs font-medium text-slate-400">{evidence.file}</p>
+      <div className="mt-1 overflow-x-auto rounded-md bg-slate-900 p-3 font-mono text-xs text-slate-100">
+        {evidence.snippet.map((line) => (
+          <div
+            key={line.line}
+            className={`whitespace-pre px-1 ${line.highlight ? "bg-slate-700" : ""}`}
+          >
+            <span className="mr-3 inline-block w-8 text-right text-slate-500">
+              {line.line}
+            </span>
+            {line.text}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
-  const rows = pipeline.requirements.map((req) => ({
-    requirement: req,
-    result: pipeline.comparisonResults.find((r) => r.requirementId === req.id),
-  }));
+function ComparisonResults({ requirementsData, projectId }) {
+  const [expandedReqId, setExpandedReqId] = useState(null);
+  const [evidenceByReq, setEvidenceByReq] = useState({});
+  const [loadingEvidenceFor, setLoadingEvidenceFor] = useState(null);
+
+  const toggle = async (reqId) => {
+    if (expandedReqId === reqId) {
+      setExpandedReqId(null);
+      return;
+    }
+    setExpandedReqId(reqId);
+    if (!evidenceByReq[reqId]) {
+      setLoadingEvidenceFor(reqId);
+      try {
+        const ev = await getEvidence(projectId, reqId);
+        setEvidenceByReq((prev) => ({ ...prev, [reqId]: ev }));
+      } finally {
+        setLoadingEvidenceFor(null);
+      }
+    }
+  };
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-6">
-      <h2 className="text-base font-semibold text-slate-900">
-        요구사항별 구현 상태
-      </h2>
+      <h2 className="text-base font-semibold text-slate-900">요구사항별 구현 상태</h2>
       <p className="mt-1 text-sm text-slate-500">
-        문제가 있는 항목을 클릭하면 근거가 되는 코드를 볼 수 있어요.
+        항목을 클릭하면 체크리스트별 판정과 근거 코드를 볼 수 있어요.
       </p>
 
       <ul className="mt-4 divide-y divide-slate-100">
-        {rows.map(({ requirement, result }) => {
-          const expanded = expandedId === requirement.id;
+        {requirementsData.requirements.map((req) => {
+          const expanded = expandedReqId === req.id;
+          const evidenceByItem = {};
+          for (const e of evidenceByReq[req.id] ?? []) {
+            (evidenceByItem[e.checklist_item_id] ??= []).push(e);
+          }
+
           return (
-            <li key={requirement.id} className="py-3">
+            <li key={req.id} className="py-3">
               <button
-                onClick={() => setExpandedId(expanded ? null : requirement.id)}
+                onClick={() => toggle(req.id)}
                 className="flex w-full items-center justify-between gap-3 text-left"
               >
-                <span className="text-sm text-slate-700">{requirement.text}</span>
+                <div>
+                  <span className="text-sm font-medium text-slate-800">{req.feature}</span>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {req.id} · {req.original_text}
+                  </p>
+                </div>
                 <span className="flex shrink-0 items-center gap-2">
-                  {result && <ResultTone tone={result.status}>
-                    {{ done: "구현됨", partial: "부분구현", missing: "미구현" }[result.status]}
-                  </ResultTone>}
+                  <ResultTone tone={VERIFICATION_STATUS_TONE[req.status] ?? "missing"}>
+                    {req.status}
+                  </ResultTone>
                   <ChevronDown
                     className={`h-4 w-4 text-slate-400 transition-transform ${
                       expanded ? "rotate-180" : ""
@@ -205,64 +174,217 @@ function ComparisonResults({ pipeline, onGoToNav }) {
                 </span>
               </button>
 
-              {expanded && result && (
-                <div className="mt-3 rounded-lg bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500">{result.explanation}</p>
-                  <p className="mt-2 text-xs font-medium text-slate-400">
-                    {result.file}
-                  </p>
-                  <pre className="mt-1 overflow-x-auto rounded-md bg-slate-900 p-3 text-xs text-slate-100">
-                    <code>{result.snippet}</code>
-                  </pre>
+              {expanded && (
+                <div className="mt-3 space-y-3">
+                  {req.checklist.map((item) => (
+                    <div key={item.id} className="rounded-lg bg-slate-50 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm text-slate-700">{item.description}</p>
+                        {item.verification && (
+                          <ResultTone
+                            tone={VERIFICATION_STATUS_TONE[item.verification.status] ?? "missing"}
+                          >
+                            {item.verification.status}
+                          </ResultTone>
+                        )}
+                      </div>
+                      {item.verification && (
+                        <p className="mt-2 text-xs text-slate-500">{item.verification.reason}</p>
+                      )}
+                      {(evidenceByItem[item.id] ?? []).map((e, i) => (
+                        <EvidenceSnippet key={i} evidence={e} />
+                      ))}
+                    </div>
+                  ))}
+                  {loadingEvidenceFor === req.id && (
+                    <p className="text-xs text-slate-400">근거 코드를 불러오는 중...</p>
+                  )}
                 </div>
               )}
             </li>
           );
         })}
       </ul>
-
-      <button
-        onClick={() => onGoToNav("tests")}
-        className="mt-5 flex items-center gap-1 text-sm font-medium text-blue-600 hover:text-blue-700"
-      >
-        테스트 사양서 생성하러 가기
-        <ChevronRight className="h-3.5 w-3.5" />
-      </button>
     </div>
   );
 }
 
-function TestCasesList({ pipeline }) {
+function TestCasesList({ testCases, requirementsData, onExport }) {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-6">
-      <h2 className="text-base font-semibold text-slate-900">
-        생성된 테스트 사양
-      </h2>
-      <p className="mt-1 text-sm text-slate-500">
-        검증 결과를 바탕으로 자동 생성된 테스트 케이스예요.
-      </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">생성된 테스트 사양</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            검증 결과를 바탕으로 자동 생성된 테스트 케이스예요.
+          </p>
+        </div>
+        <button
+          onClick={onExport}
+          className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <Download className="h-4 w-4" />
+          엑셀로 내보내기
+        </button>
+      </div>
 
       <ul className="mt-4 space-y-3">
-        {pipeline.testCases.map((test) => {
-          const requirement = pipeline.requirements.find(
-            (r) => r.id === test.requirementId
+        {testCases.map((tc) => {
+          const requirement = requirementsData?.requirements.find(
+            (r) => r.id === tc.requirement_id
           );
           return (
-            <li
-              key={test.id}
-              className="rounded-lg border border-slate-100 bg-slate-50/60 p-4"
-            >
-              <p className="text-sm font-medium text-slate-800">{test.title}</p>
-              <p className="mt-1 text-sm text-slate-500">{test.description}</p>
+            <li key={tc.id} className="rounded-lg border border-slate-100 bg-slate-50/60 p-4">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-medium text-slate-800">{tc.title}</p>
+                <span className="text-xs text-slate-400">{tc.id}</span>
+              </div>
               {requirement && (
-                <p className="mt-2 text-xs text-slate-400">
-                  관련 요구사항: {requirement.text}
-                </p>
+                <p className="mt-1 text-xs text-slate-400">관련 요구사항: {requirement.feature}</p>
               )}
+              <dl className="mt-3 grid grid-cols-1 gap-2 text-xs text-slate-600 sm:grid-cols-2">
+                <div>
+                  <dt className="font-medium text-slate-500">사전조건</dt>
+                  <dd className="mt-0.5">{tc.precondition || "-"}</dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-slate-500">입력</dt>
+                  <dd className="mt-0.5">{tc.input || "-"}</dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="font-medium text-slate-500">절차</dt>
+                  <dd className="mt-0.5 whitespace-pre-line">{tc.steps}</dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="font-medium text-slate-500">기대 결과</dt>
+                  <dd className="mt-0.5">{tc.expected}</dd>
+                </div>
+                {tc.note && (
+                  <div className="sm:col-span-2">
+                    <dt className="font-medium text-slate-500">비고</dt>
+                    <dd className="mt-0.5 text-amber-600">{tc.note}</dd>
+                  </div>
+                )}
+              </dl>
             </li>
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+function SettingsTab({ project, onRenamed, onDeleted }) {
+  const [name, setName] = useState(project.name);
+  const [saving, setSaving] = useState(false);
+  const [savedJustNow, setSavedJustNow] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      setError("프로젝트 이름을 입력하세요");
+      return;
+    }
+    setError("");
+    setSaving(true);
+    try {
+      const updated = await updateProject(project.id, name.trim());
+      onRenamed(updated);
+      setSavedJustNow(true);
+      setTimeout(() => setSavedJustNow(false), 2000);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!window.confirm(`"${project.name}" 프로젝트를 삭제할까요? 되돌릴 수 없어요.`)) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      await deleteProject(project.id);
+      onDeleted();
+    } catch (err) {
+      setError(err.message);
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="mt-6 space-y-6">
+      <form
+        onSubmit={handleSave}
+        className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+      >
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50">
+            <Settings className="h-4 w-4 text-blue-600" />
+          </span>
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">프로젝트 정보</h2>
+            <p className="text-xs text-slate-400">프로젝트 이름을 수정할 수 있어요.</p>
+          </div>
+        </div>
+
+        <div className="mt-6">
+          <label className="mb-1.5 block text-sm font-medium text-slate-700">
+            프로젝트 이름
+          </label>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
+          />
+        </div>
+
+        {error && (
+          <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">{error}</p>
+        )}
+
+        <div className="mt-6 flex items-center gap-3 border-t border-slate-100 pt-5">
+          <button
+            type="submit"
+            disabled={saving}
+            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Save className="h-4 w-4" />
+            {saving ? "저장 중..." : "변경사항 저장"}
+          </button>
+          {savedJustNow && (
+            <span className="flex items-center gap-1 text-sm font-medium text-emerald-600">
+              <CheckCircle2 className="h-4 w-4" />
+              저장됐어요
+            </span>
+          )}
+        </div>
+      </form>
+
+      <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-6">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-100">
+            <AlertTriangle className="h-4 w-4 text-rose-600" />
+          </span>
+          <div>
+            <h2 className="text-base font-semibold text-rose-700">위험 구역</h2>
+            <p className="text-xs text-rose-600/70">
+              프로젝트를 삭제하면 모든 데이터가 사라지고 되돌릴 수 없어요.
+            </p>
+          </div>
+        </div>
+        <button
+          onClick={handleDelete}
+          disabled={deleting}
+          className="mt-4 flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-4 py-2.5 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <Trash2 className="h-4 w-4" />
+          {deleting ? "삭제 중..." : "프로젝트 삭제"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -270,84 +392,12 @@ function TestCasesList({ pipeline }) {
 export default function ProjectDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const pipeline = useProjectPipeline(id);
-  const [activeNav, setActiveNav] = useState(() =>
-    pipeline.stage === "idle" ? "requirements" : "dashboard"
-  );
-  const [project, setProject] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  const [settingsName, setSettingsName] = useState("");
-  const [settingsDesc, setSettingsDesc] = useState("");
-  const [settingsStack, setSettingsStack] = useState(STACKS[0]);
-  const [settingsError, setSettingsError] = useState("");
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [savedJustNow, setSavedJustNow] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const { project, requirements, testCases, loading, error, runPipeline, setProject } =
+    useAnalysisProject(id);
+  const [activeNav, setActiveNav] = useState("dashboard");
 
   const goBack = () => navigate("/project");
-
-  useEffect(() => {
-    let ignore = false;
-
-    getProject(id)
-      .then((data) => {
-        if (ignore) return;
-        setProject(data);
-        setSettingsName(data.name);
-        setSettingsDesc(data.description ?? "");
-        setSettingsStack(data.stack);
-      })
-      .catch(() => !ignore && setProject(null))
-      .finally(() => !ignore && setLoading(false));
-
-    return () => {
-      ignore = true;
-    };
-  }, [id]);
-
-  const handleSaveSettings = async (e) => {
-    e.preventDefault();
-
-    if (!settingsName.trim()) {
-      setSettingsError("프로젝트 이름을 입력하세요");
-      return;
-    }
-
-    setSettingsError("");
-    setSavingSettings(true);
-
-    try {
-      const updated = await updateProject(id, {
-        name: settingsName.trim(),
-        description: settingsDesc,
-        stack: settingsStack,
-      });
-      setProject(updated);
-      setSavedJustNow(true);
-      setTimeout(() => setSavedJustNow(false), 2000);
-    } catch (err) {
-      setSettingsError(err.message);
-    } finally {
-      setSavingSettings(false);
-    }
-  };
-
-  const handleDeleteProject = async () => {
-    if (!window.confirm(`"${project.name}" 프로젝트를 삭제할까요? 되돌릴 수 없어요.`)) {
-      return;
-    }
-
-    setDeleting(true);
-
-    try {
-      await deleteProject(id);
-      navigate("/project");
-    } catch (err) {
-      setSettingsError(err.message);
-      setDeleting(false);
-    }
-  };
+  const proj = project;
 
   if (loading) {
     return (
@@ -357,11 +407,11 @@ export default function ProjectDetailPage() {
     );
   }
 
-  if (!project) {
+  if (error || !proj) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50 text-center">
         <p className="text-sm text-slate-500">
-          프로젝트를 찾을 수 없어요. 목록에서 다시 선택해 주세요.
+          {error || "프로젝트를 찾을 수 없어요. 목록에서 다시 선택해 주세요."}
         </p>
         <button
           onClick={goBack}
@@ -373,26 +423,7 @@ export default function ProjectDetailPage() {
     );
   }
 
-  const requirementsReady = [
-    "requirements_ready",
-    "comparing",
-    "compared",
-    "generating_tests",
-    "tests_ready",
-  ].includes(pipeline.stage);
-  const compared = ["compared", "generating_tests", "tests_ready"].includes(
-    pipeline.stage
-  );
-  const testsReady = pipeline.stage === "tests_ready";
-
-  const doneCount = pipeline.comparisonResults.filter((r) => r.status === "done").length;
-  const partialCount = pipeline.comparisonResults.filter((r) => r.status === "partial").length;
-  const missingCount = pipeline.comparisonResults.filter((r) => r.status === "missing").length;
-  const rate = compared
-    ? Math.round((doneCount / pipeline.comparisonResults.length) * 100)
-    : project.rate;
-  const requirementsCount = pipeline.requirements.length || project.requirements;
-  const filesCount = pipeline.codeFileName ? 1 : project.files;
+  const done = proj.status === "done";
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -403,10 +434,10 @@ export default function ProjectDetailPage() {
           <div className="mb-6 flex items-center gap-2 px-1">
             <Folder className="h-4 w-4 text-blue-500" />
             <div>
-              <p className="text-sm font-semibold text-slate-900">
-                {project.name}
+              <p className="text-sm font-semibold text-slate-900">{proj.name}</p>
+              <p className="text-xs text-slate-400">
+                {PROJECT_STATUS_LABEL[proj.status] ?? proj.status}
               </p>
-              <p className="text-xs text-slate-400">{project.stack}</p>
             </div>
           </div>
           <nav className="space-y-1">
@@ -445,92 +476,56 @@ export default function ProjectDetailPage() {
         </aside>
 
         <main className="flex-1 px-8 py-8">
-          <h1 className="text-2xl font-semibold text-slate-900">
-            {project.name}
-          </h1>
+          <h1 className="text-2xl font-semibold text-slate-900">{proj.name}</h1>
           <p className="mt-1 text-sm text-slate-500">
-            프로젝트의 요구사항과 코드를 분석하고 AI를 통해 구현 상태를
-            검증하세요.
+            프로젝트의 요구사항과 코드를 분석하고 AI를 통해 구현 상태를 검증하세요.
           </p>
 
           <div className="mt-6 grid grid-cols-3 gap-4">
             <StatCard
-              label="분석된 요구사항"
-              value={`${requirementsCount}개`}
-              sub={requirementsReady ? "최근 분석 기준" : "분석 전"}
+              label="요구사항 수"
+              value={requirements ? `${requirements.summary.total}개` : "-"}
+              sub={done ? "분석 완료" : "분석 전"}
             />
             <StatCard
-              label="업로드된 코드"
-              value={filesCount ? "업로드됨" : "없음"}
-              sub={pipeline.codeFileName ?? "코드 파일 미업로드"}
+              label="상태"
+              value={PROJECT_STATUS_LABEL[proj.status] ?? proj.status}
+              sub={`생성일 ${proj.created_at?.slice(0, 10)}`}
             />
             <StatCard
-              label="전체 구현 검증률"
-              value={`${rate}%`}
-              sub={compared ? "최근 분석 기준" : "분석 전"}
+              label="LLM 호출 비용"
+              value={`$${(proj.usage?.total_cost_usd ?? 0).toFixed(4)}`}
+              sub={`${proj.usage?.calls ?? 0}회 호출`}
               valueClass="text-blue-600"
             />
           </div>
 
           {activeNav === "dashboard" && (
             <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-slate-900">
-                  진행 단계
-                </h2>
-                {pipeline.stage !== "idle" && (
-                  <button
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          "진행 상태를 초기화하고 처음부터 다시 시작할까요?"
-                        )
-                      ) {
-                        pipeline.resetPipeline();
-                        setActiveNav("requirements");
-                      }
-                    }}
-                    className="flex items-center gap-1 text-xs text-slate-400 hover:text-slate-600"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    처음부터 다시
-                  </button>
-                )}
-              </div>
+              <h2 className="text-base font-semibold text-slate-900">진행 단계</h2>
               <div className="mt-4">
-                <PipelineStepper stage={pipeline.stage} />
+                <PipelineStepper status={proj.status} stage={proj.progress?.stage} />
               </div>
             </div>
           )}
 
           {activeNav === "dashboard" && (
             <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-slate-900">
-                  검증 진행률
-                </h2>
-                <span className="text-2xl font-semibold text-blue-600">
-                  {rate}%
-                </span>
-              </div>
-              {compared ? (
-                <>
-                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className="h-full rounded-full bg-blue-600"
-                      style={{ width: `${rate}%` }}
-                    />
-                  </div>
-                  <div className="mt-4 flex gap-4 text-sm">
-                    <span className="text-emerald-600">구현됨 {doneCount}</span>
-                    <span className="text-amber-600">부분구현 {partialCount}</span>
-                    <span className="text-rose-600">미구현 {missingCount}</span>
-                  </div>
-                </>
+              <h2 className="text-base font-semibold text-slate-900">구현 상태 분포</h2>
+              {done && requirements ? (
+                <div className="mt-4 space-y-2">
+                  {Object.entries(requirements.summary)
+                    .filter(([key]) => key !== "total")
+                    .map(([status, count]) => (
+                      <div key={status} className="flex items-center justify-between text-sm">
+                        <span className="text-slate-600">{status}</span>
+                        <span className="font-medium text-slate-900">{count}개</span>
+                      </div>
+                    ))}
+                </div>
               ) : (
                 <p className="mt-2 text-sm text-slate-400">
-                  아직 분석이 실행되지 않았어요. 요구사항 분석과 코드 비교
-                  검증을 먼저 실행해 주세요.
+                  분석이 완료되면 구현 상태 분포가 여기에 표시돼요.
                 </p>
               )}
             </div>
@@ -538,238 +533,107 @@ export default function ProjectDetailPage() {
 
           {activeNav === "requirements" && (
             <div className="mt-6">
-              {pipeline.stage === "idle" && <UploadStep pipeline={pipeline} />}
-              {pipeline.stage === "analyzing" && (
-                <LoadingPanel text="기획서를 분석하고 요구사항을 추출하는 중이에요..." />
+              {proj.status === "created" && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
+                  <FileText className="mx-auto h-8 w-8 text-blue-400" />
+                  <h2 className="mt-3 text-base font-semibold text-slate-900">
+                    분석할 준비가 됐어요
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    기획서에서 요구사항을 추출하고, 코드와 비교해서 구현 상태를 판정합니다.
+                  </p>
+                  <button
+                    onClick={runPipeline}
+                    className="mt-4 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
+                  >
+                    분석 시작
+                  </button>
+                </div>
               )}
-              {requirementsReady && <RequirementsChecklist pipeline={pipeline} />}
+
+              {proj.status === "running" && (
+                <LoadingPanel
+                  text={`${proj.progress?.message ?? "분석 중이에요..."} (${
+                    proj.progress?.done ?? 0
+                  }/${proj.progress?.total ?? 0})`}
+                />
+              )}
+
+              {proj.status === "error" && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-6 text-center">
+                  <p className="text-sm text-rose-600">
+                    {proj.error || "분석 중 오류가 발생했어요."}
+                  </p>
+                  <button
+                    onClick={runPipeline}
+                    className="mt-4 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-rose-700"
+                  >
+                    다시 시도
+                  </button>
+                </div>
+              )}
+
+              {done && requirements && <RequirementsOverview requirementsData={requirements} />}
             </div>
           )}
 
           {activeNav === "code" && (
-            <div className="mt-6">
-              {pipeline.codeFileName ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-6">
-                  <h2 className="text-base font-semibold text-slate-900">
-                    업로드된 코드
-                  </h2>
-                  <p className="mt-2 text-sm text-slate-500">
-                    {pipeline.codeFileName}
-                  </p>
-                  <p className="mt-4 text-xs text-slate-400">
-                    코드와 요구사항의 대조 결과는 '검증 결과' 메뉴에서 확인할 수 있어요.
-                  </p>
-                </div>
-              ) : (
-                <EmptyState
-                  icon={Code2}
-                  title="아직 업로드된 코드가 없어요"
-                  description="요구사항 분석 메뉴에서 기획서와 함께 코드를 업로드하세요."
-                  actionLabel="요구사항 분석으로 이동"
-                  onAction={() => setActiveNav("requirements")}
-                />
-              )}
+            <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6">
+              <h2 className="text-base font-semibold text-slate-900">업로드된 코드</h2>
+              <p className="mt-2 text-sm text-slate-500">
+                프로젝트 생성 시 업로드한 코드가 분석에 사용돼요. 코드 구조를 보여주는 화면은
+                준비 중입니다.
+              </p>
+              <p className="mt-4 text-xs text-slate-400">
+                코드와 요구사항의 대조 결과는 '검증 결과' 메뉴에서 확인할 수 있어요.
+              </p>
             </div>
           )}
 
           {activeNav === "results" && (
             <div className="mt-6">
-              {!requirementsReady && (
+              {!done && (
                 <EmptyState
                   icon={CheckCircle2}
-                  title="먼저 요구사항 분석을 완료하세요"
-                  description="코드 비교 검증은 요구사항 체크리스트가 준비된 다음에 실행할 수 있어요."
+                  title="아직 검증 결과가 없어요"
+                  description="요구사항 분석을 먼저 완료해야 코드 비교 검증 결과를 볼 수 있어요."
                   actionLabel="요구사항 분석으로 이동"
                   onAction={() => setActiveNav("requirements")}
                 />
               )}
-
-              {requirementsReady && pipeline.stage === "requirements_ready" && (
-                <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
-                  <CheckCircle2 className="mx-auto h-8 w-8 text-blue-400" />
-                  <h2 className="mt-3 text-base font-semibold text-slate-900">
-                    요구사항과 코드를 비교할 준비가 됐어요
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    업로드한 코드를 기준으로 각 요구사항의 구현 상태를 판정합니다.
-                  </p>
-                  <button
-                    onClick={() => pipeline.runCodeComparison()}
-                    className="mt-4 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
-                  >
-                    코드 비교 검증 시작
-                  </button>
-                </div>
-              )}
-
-              {pipeline.stage === "comparing" && (
-                <LoadingPanel text="요구사항과 코드를 비교해서 구현 상태를 판정하는 중이에요..." />
-              )}
-
-              {compared && (
-                <ComparisonResults pipeline={pipeline} onGoToNav={setActiveNav} />
+              {done && requirements && (
+                <ComparisonResults requirementsData={requirements} projectId={proj.id} />
               )}
             </div>
           )}
 
           {activeNav === "tests" && (
             <div className="mt-6">
-              {!compared && (
+              {!done && (
                 <EmptyState
                   icon={ClipboardList}
-                  title="먼저 코드 비교 검증을 완료하세요"
-                  description="검증 결과가 나온 다음에 테스트 사양서를 생성할 수 있어요."
-                  actionLabel="검증 결과로 이동"
-                  onAction={() => setActiveNav("results")}
+                  title="아직 생성된 테스트 케이스가 없어요"
+                  description="분석이 완료되면 테스트 사양서가 자동으로 생성돼요."
+                  actionLabel="요구사항 분석으로 이동"
+                  onAction={() => setActiveNav("requirements")}
                 />
               )}
-
-              {pipeline.stage === "compared" && (
-                <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
-                  <ClipboardList className="mx-auto h-8 w-8 text-blue-400" />
-                  <h2 className="mt-3 text-base font-semibold text-slate-900">
-                    테스트 사양서를 생성할 수 있어요
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    검증 결과를 바탕으로 테스트 케이스를 자동 생성합니다.
-                  </p>
-                  <button
-                    onClick={() => pipeline.runTestGeneration()}
-                    className="mt-4 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
-                  >
-                    테스트 사양 생성
-                  </button>
-                </div>
+              {done && testCases && (
+                <TestCasesList
+                  testCases={testCases}
+                  requirementsData={requirements}
+                  onExport={() => downloadTestSpec(proj.id)}
+                />
               )}
-
-              {pipeline.stage === "generating_tests" && (
-                <LoadingPanel text="검증 결과를 바탕으로 테스트 사양서를 생성하는 중이에요..." />
-              )}
-
-              {testsReady && <TestCasesList pipeline={pipeline} />}
             </div>
           )}
 
           {activeNav === "settings" && (
-            <div className="mt-6 space-y-6">
-              <form
-                onSubmit={handleSaveSettings}
-                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50">
-                    <Settings className="h-4 w-4 text-blue-600" />
-                  </span>
-                  <div>
-                    <h2 className="text-base font-semibold text-slate-900">
-                      프로젝트 정보
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      이름, 설명, 기술 스택을 수정할 수 있어요.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-6 space-y-5">
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-slate-700">
-                      프로젝트 이름
-                    </label>
-                    <input
-                      value={settingsName}
-                      onChange={(e) => setSettingsName(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <label className="text-sm font-medium text-slate-700">
-                        설명
-                      </label>
-                      <span className="text-xs text-slate-300">
-                        {settingsDesc.length}/300
-                      </span>
-                    </div>
-                    <textarea
-                      value={settingsDesc}
-                      onChange={(e) => setSettingsDesc(e.target.value.slice(0, 300))}
-                      rows={3}
-                      className="w-full resize-none rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-2 block text-sm font-medium text-slate-700">
-                      기술 스택
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      {STACKS.map((s) => (
-                        <button
-                          type="button"
-                          key={s}
-                          onClick={() => setSettingsStack(s)}
-                          className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
-                            settingsStack === s
-                              ? "border-blue-600 bg-blue-600 text-white"
-                              : "border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:bg-blue-50"
-                          }`}
-                        >
-                          {s}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {settingsError && (
-                  <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">
-                    {settingsError}
-                  </p>
-                )}
-
-                <div className="mt-6 flex items-center gap-3 border-t border-slate-100 pt-5">
-                  <button
-                    type="submit"
-                    disabled={savingSettings}
-                    className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <Save className="h-4 w-4" />
-                    {savingSettings ? "저장 중..." : "변경사항 저장"}
-                  </button>
-                  {savedJustNow && (
-                    <span className="flex items-center gap-1 text-sm font-medium text-emerald-600">
-                      <CheckCircle2 className="h-4 w-4" />
-                      저장됐어요
-                    </span>
-                  )}
-                </div>
-              </form>
-
-              <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-6">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-100">
-                    <AlertTriangle className="h-4 w-4 text-rose-600" />
-                  </span>
-                  <div>
-                    <h2 className="text-base font-semibold text-rose-700">
-                      위험 구역
-                    </h2>
-                    <p className="text-xs text-rose-600/70">
-                      프로젝트를 삭제하면 모든 데이터가 사라지고 되돌릴 수 없어요.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={handleDeleteProject}
-                  disabled={deleting}
-                  className="mt-4 flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-4 py-2.5 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  {deleting ? "삭제 중..." : "프로젝트 삭제"}
-                </button>
-              </div>
-            </div>
+            <SettingsTab
+              project={proj}
+              onRenamed={setProject}
+              onDeleted={() => navigate("/project")}
+            />
           )}
         </main>
       </div>

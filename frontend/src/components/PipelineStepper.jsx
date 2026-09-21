@@ -1,25 +1,20 @@
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 
 const STEPS = [
-  { key: "prep", label: "준비" },
-  { key: "checklist", label: "요구사항 체크리스트" },
-  { key: "compare", label: "코드 비교 검증" },
-  { key: "tests", label: "테스트 사양" },
+  { key: "extract", label: "요구사항 추출" },
+  { key: "checklist", label: "체크리스트 생성" },
+  { key: "verify", label: "코드 비교 검증" },
+  { key: "tests", label: "테스트 생성" },
 ];
 
-const STAGE_TO_STEP_INDEX = {
-  idle: 0,
-  uploaded: 0,
-  analyzing: 0,
-  requirements_ready: 1,
-  comparing: 1,
-  compared: 2,
-  generating_tests: 2,
-  tests_ready: 3,
-};
-
-export default function PipelineStepper({ stage }) {
-  const currentIndex = STAGE_TO_STEP_INDEX[stage] ?? 0;
+export default function PipelineStepper({ status, stage }) {
+  const currentIndex =
+    status === "done"
+      ? STEPS.length
+      : status === "created"
+      ? -1
+      : Math.max(STEPS.findIndex((s) => s.key === stage), 0);
+  const hasError = status === "error";
 
   return (
     <div className="flex items-center">
@@ -31,18 +26,30 @@ export default function PipelineStepper({ stage }) {
             <div className="flex flex-col items-center gap-1.5">
               <span
                 className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${
-                  done
+                  active && hasError
+                    ? "border-2 border-rose-500 text-rose-500"
+                    : done
                     ? "bg-blue-600 text-white"
                     : active
                     ? "border-2 border-blue-600 text-blue-600"
                     : "border border-slate-200 text-slate-400"
                 }`}
               >
-                {done ? <Check className="h-3.5 w-3.5" /> : index + 1}
+                {active && hasError ? (
+                  <X className="h-3.5 w-3.5" />
+                ) : done ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  index + 1
+                )}
               </span>
               <span
                 className={`whitespace-nowrap text-xs ${
-                  active ? "font-medium text-blue-600" : "text-slate-400"
+                  active
+                    ? hasError
+                      ? "font-medium text-rose-500"
+                      : "font-medium text-blue-600"
+                    : "text-slate-400"
                 }`}
               >
                 {step.label}
