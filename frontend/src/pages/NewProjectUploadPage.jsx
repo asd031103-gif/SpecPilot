@@ -2,9 +2,11 @@ import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Header from "../components/Header";
 import UploadDropzone from "../components/UploadDropzone";
+import CodeFolderDropzone from "../components/CodeFolderDropzone";
 import PageHero from "../components/PageHero";
 import { Button, Card } from "../components/ui";
 import { createProject } from "../api/analysis";
+import { zipCodeFiles } from "../utils/codeFolder";
 
 export default function NewProjectUploadPage() {
   const location = useLocation();
@@ -12,8 +14,8 @@ export default function NewProjectUploadPage() {
   const name = location.state?.name;
 
   const [specFile, setSpecFile] = useState(null);
-  const [codeFile, setCodeFile] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [codeFolder, setCodeFolder] = useState(null);
+  const [phase, setPhase] = useState(null); // null | "zipping" | "uploading"
   const [error, setError] = useState("");
 
   if (!name) {
@@ -27,18 +29,22 @@ export default function NewProjectUploadPage() {
     );
   }
 
-  const canSubmit = specFile && codeFile && !submitting;
+  const submitting = phase !== null;
+  const canSubmit = specFile && codeFolder && !submitting;
 
   const handleSubmit = async () => {
-    setSubmitting(true);
     setError("");
 
     try {
-      const project = await createProject({ name, specFile, codeZipFile: codeFile });
+      // 폴더는 브라우저에서 코드 파일만 압축해 기존 code_zip 으로 보낸다
+      setPhase("zipping");
+      const codeZipFile = await zipCodeFiles(codeFolder.files);
+      setPhase("uploading");
+      const project = await createProject({ name, specFile, codeZipFile });
       navigate(`/project/${project.id}`);
     } catch (err) {
       setError(err.message);
-      setSubmitting(false);
+      setPhase(null);
     }
   };
 
@@ -49,7 +55,7 @@ export default function NewProjectUploadPage() {
       <PageHero
         eyebrow="NEW PROJECT · 2 / 2"
         title={name}
-        description="기획서와 코드를 함께 업로드하면 프로젝트가 만들어져요."
+        description="기획서와 코드 폴더를 함께 올리면 프로젝트가 만들어져요."
       />
 
       <main className="relative mx-auto -mt-16 max-w-3xl px-6 pb-20">
@@ -64,14 +70,11 @@ export default function NewProjectUploadPage() {
               accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.md"
               onFileSelected={setSpecFile}
             />
-            <UploadDropzone
-              label="코드 파일"
+            <CodeFolderDropzone
+              label="코드 폴더"
               required
-              fileName={codeFile?.name}
-              placeholder="ZIP 파일을 업로드하세요"
-              hint="소스 코드 디렉토리가 포함된 아카이브"
-              accept=".zip"
-              onFileSelected={setCodeFile}
+              value={codeFolder}
+              onChange={setCodeFolder}
             />
           </div>
 
@@ -83,10 +86,10 @@ export default function NewProjectUploadPage() {
 
           <div className="mt-8 flex items-center justify-between gap-4 border-t border-slate-100 pt-6">
             <p className="text-xs text-slate-400">
-              {specFile && codeFile ? "준비 완료! 프로젝트를 만들어 보세요." : "두 파일을 모두 올려 주세요."}
+              {specFile && codeFolder ? "준비 완료! 프로젝트를 만들어 보세요." : "기획서와 코드 폴더를 모두 올려 주세요."}
             </p>
             <Button size="lg" onClick={handleSubmit} disabled={!canSubmit}>
-              {submitting ? "프로젝트 생성 중..." : "프로젝트 생성"}
+              {phase === "zipping" ? "코드 압축 중..." : phase === "uploading" ? "업로드 중..." : "프로젝트 생성"}
             </Button>
           </div>
         </Card>

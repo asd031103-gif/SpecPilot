@@ -47,7 +47,7 @@ export default function NewProjectModal({ onClose, onCreate }) {
           />
 
           <p className="text-xs text-slate-400">
-            기획서와 코드는 다음 화면에서 함께 업로드해요.
+            기획서와 코드 폴더는 다음 화면에서 함께 올려요.
           </p>
         </div>
 
