@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from specpilot.api.auth import get_current_user_id
 from specpilot.code.loader import load_repo
-from specpilot.config import DATA_DIR, DEFAULT_PARALLEL
+from specpilot.config import CORS_ORIGINS, DATA_DIR, DEFAULT_PARALLEL
 from specpilot.db import repository as repo
 from specpilot.db.session import get_session, init_db
 from specpilot.documents.parsers import SUPPORTED, read_document
@@ -27,6 +27,8 @@ from specpilot.export.json_exporter import export_json_files
 from specpilot.pipeline.runner import ALL_STAGES, STAGE1_STAGES, run_pipeline
 
 log = logging.getLogger(__name__)
+
+NOT_VERIFIED = "미판정"
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
@@ -38,7 +40,7 @@ async def _lifespan(_: FastAPI):
 app = FastAPI(title="SpecPilot API", version="0.1.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],
+    allow_origins=CORS_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -268,7 +270,7 @@ def list_requirements(project_id: int, current_user_id: int = Depends(get_curren
             s = statuses[r.id]
             rows.append({
                 **r.model_dump(),
-                "status": s.status.value,
+                "status": s.status.value if s.item_count else NOT_VERIFIED,   # 판정을 안 돌린 요구사항
                 "counts": s.counts,
                 "checklist": [
                     {**it.model_dump(mode="json"),

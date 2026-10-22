@@ -1,0 +1,59 @@
+# 전체 실행: docker compose up --build   →  http://localhost:3000
+#
+# 브라우저는 frontend(nginx) 하나만 보고, nginx 가 /api → backend, /ai → ai-backend 로 넘긴다.
+# 그래서 백엔드와 DB 포트는 밖으로 열지 않는다 (로컬에 이미 켜 둔 서버와 포트가 겹치지 않음).
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: specpilot
+    volumes:
+      - specpilot-postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d specpilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/specpilot
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ai-backend:
+    build: ./ai-backend
+    # ANTHROPIC_API_KEY 는 각자 ai-backend/.env 에 넣는다 (.env.example 참고)
+    env_file:
+      - path: ./ai-backend/.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/specpilot_ai
+      JAVA_AUTH_URL: http://backend:8080
+      SPECPILOT_DATA_DIR: /data
+    volumes:
+      - specpilot-ai-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_started
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${WEB_PORT:-3000}:80"
+    depends_on:
+      - backend
+      - ai-backend
+
+volumes:
+  specpilot-postgres-data:
+  specpilot-ai-data:

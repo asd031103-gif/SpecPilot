@@ -1,6 +1,6 @@
 import { getToken } from "./session";
 
-const API_BASE_URL = "http://localhost:8080/api/users";
+const API_BASE_URL = `${import.meta.env.VITE_API_URL ?? "http://localhost:8080"}/api/users`;
 
 async function parseErrorMessage(response) {
   const raw = await response.text();

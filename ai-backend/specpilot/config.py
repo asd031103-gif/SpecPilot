@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from dotenv import load_dotenv
 
@@ -17,13 +18,24 @@ load_dotenv(BACKEND_DIR / ".env")
 
 PROMPT_DIR = BACKEND_DIR / "prompts"
 DATA_DIR = Path(os.getenv("SPECPILOT_DATA_DIR", str(BACKEND_DIR / "data")))
-DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{(BACKEND_DIR / 'specpilot.db').as_posix()}")
+# Java 백엔드와 같은 PostgreSQL 서버의 specpilot_ai DB 를 쓴다.
+# 계정은 Java 와 같은 DB_USERNAME / DB_PASSWORD 를 읽고, 통째로 바꾸려면 DATABASE_URL 을 준다.
+DATABASE_URL = os.getenv("DATABASE_URL") or (
+    "postgresql+psycopg://"
+    f"{quote_plus(os.getenv('DB_USERNAME', 'postgres'))}:{quote_plus(os.getenv('DB_PASSWORD', 'postgres'))}"
+    f"@{os.getenv('DB_HOST', 'localhost')}:{os.getenv('DB_PORT', '5432')}/{os.getenv('AI_DB_NAME', 'specpilot_ai')}"
+)
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
 DEFAULT_MODEL = os.getenv("SPECPILOT_MODEL", "claude-sonnet-5")
 
 # Java 백엔드(로그인/회원가입) 주소. 여기 /api/auth/validate 로 토큰을 검증한다.
 JAVA_AUTH_URL = os.getenv("JAVA_AUTH_URL", "http://localhost:8080")
+
+# 브라우저에서 직접 호출을 허용할 화면 주소 (쉼표로 구분). 도커/배포처럼 nginx 뒤에서 같은 도메인으로 부르면 필요 없다.
+CORS_ORIGINS = os.getenv(
+    "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+).split(",")
 
 
 @dataclass(frozen=True)

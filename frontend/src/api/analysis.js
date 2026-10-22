@@ -1,6 +1,7 @@
 import { getToken } from "./session";
 
-const API_BASE_URL = "http://localhost:8000";
+// 도커/배포에서는 VITE_AI_API_URL="/ai" 로 빌드한다 (nginx 가 FastAPI 로 넘김)
+const API_BASE_URL = import.meta.env.VITE_AI_API_URL ?? "http://localhost:8000";
 
 export const ALL_STAGES = ["extract", "checklist", "verify", "tests"];
 

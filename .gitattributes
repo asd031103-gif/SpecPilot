@@ -1,0 +1,6 @@
+# Mac/Windows 공동 작업 시 줄바꿈 문제 방지
+* text=auto
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf

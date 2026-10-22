@@ -1,6 +1,7 @@
 import { getToken, saveSession, clearSession } from "./session";
 
-const API_BASE_URL = "http://localhost:8080/api/auth";
+// 도커/배포에서는 VITE_API_URL="" 로 빌드해 같은 도메인의 /api 를 부른다 (nginx 가 Spring 으로 넘김)
+const API_BASE_URL = `${import.meta.env.VITE_API_URL ?? "http://localhost:8080"}/api/auth`;
 
 async function parseErrorMessage(response) {
   const raw = await response.text();
