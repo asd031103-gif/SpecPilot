@@ -3,47 +3,44 @@ import { Link, useNavigate } from "react-router-dom";
 import { FolderGit2, ChevronRight, LogOut, KeyRound, Check, X } from "lucide-react";
 import Header from "../components/Header";
 import Footer from "../components/Footer";
+import PageHero from "../components/PageHero";
+import { Card, Skeleton, StatusBadge } from "../components/ui";
 import { getUser, updateUser } from "../api/session";
 import { logout } from "../api/auth";
 import { updateProfile } from "../api/users";
 import { listProjects } from "../api/analysis";
-import { PROJECT_STATUS_LABEL } from "../data/mockData";
+import { PROJECT_STATUS_LABEL, PROJECT_STATUS_TONE } from "../data/mockData";
 import ChangePasswordModal from "./ChangePasswordModal";
-
-const STATUS_STYLES = {
-  done: "bg-green-50 text-green-600",
-  running: "bg-indigo-50 text-indigo-600",
-  created: "bg-amber-50 text-amber-600",
-  error: "bg-rose-50 text-rose-600",
-};
 
 const formatDate = (isoString) => (isoString ? isoString.slice(0, 10) : "-");
 
-function ProjectCard({ project }) {
+function ProjectCard({ project, index }) {
   return (
     <Link
       to={`/project/${project.id}`}
-      className="flex items-center justify-between border border-gray-100 rounded-xl px-5 py-4 hover:border-gray-200 hover:bg-gray-50/50 transition-colors"
+      style={{ animationDelay: `${Math.min(index, 8) * 60}ms` }}
+      className="group flex animate-rise items-center justify-between rounded-xl px-4 py-3.5 transition-all duration-300 hover:bg-slate-50"
     >
-      <div className="flex items-center gap-4 min-w-0">
-        <div className="w-10 h-10 rounded-lg bg-indigo-50 text-indigo-500 flex items-center justify-center shrink-0">
+      <div className="flex min-w-0 items-center gap-4">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 transition-all duration-300 group-hover:bg-linear-to-br group-hover:from-blue-500 group-hover:to-indigo-600 group-hover:text-white group-hover:shadow-md group-hover:shadow-blue-600/30">
           <FolderGit2 size={18} />
         </div>
         <div className="min-w-0">
-          <p className="text-sm font-medium text-gray-900 truncate">{project.name}</p>
-          <p className="text-xs text-gray-400 mt-0.5">
+          <p className="truncate text-sm font-semibold text-slate-900">{project.name}</p>
+          <p className="mt-0.5 text-xs text-slate-400">
             생성일 {formatDate(project.created_at)}
           </p>
         </div>
       </div>
 
-      <div className="flex items-center gap-4 shrink-0">
-        <span
-          className={`text-xs font-medium px-2.5 py-1 rounded-full ${STATUS_STYLES[project.status] ?? STATUS_STYLES.created}`}
-        >
+      <div className="flex shrink-0 items-center gap-3">
+        <StatusBadge tone={PROJECT_STATUS_TONE[project.status] ?? "todo"}>
           {PROJECT_STATUS_LABEL[project.status] ?? project.status}
-        </span>
-        <ChevronRight size={16} className="text-gray-300" />
+        </StatusBadge>
+        <ChevronRight
+          size={16}
+          className="text-slate-300 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:text-slate-500"
+        />
       </div>
     </Link>
   );
@@ -103,35 +100,41 @@ export default function MyPage() {
   };
 
   return (
-    <div className="min-h-screen bg-white flex flex-col">
-      <Header />
+    <div className="flex min-h-screen flex-col bg-slate-50">
+      <Header overlay />
 
-      <main className="flex-1 w-full max-w-4xl mx-auto px-6 py-12">
+      <PageHero
+        eyebrow="MY PAGE"
+        title={`안녕하세요, ${user?.name ?? ""}님`}
+        description="프로필과 프로젝트, 계정 설정을 한곳에서 관리하세요."
+      />
+
+      <main className="relative mx-auto -mt-16 w-full max-w-4xl flex-1 space-y-6 px-6 pb-20">
         {/* 프로필 */}
-        <section className="flex items-center gap-5 pb-8 border-b border-gray-100">
-          <div className="w-16 h-16 rounded-full bg-gray-900 text-white flex items-center justify-center text-xl font-semibold shrink-0">
+        <Card as="section" className="flex animate-rise items-center gap-5 p-6">
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-linear-to-br from-blue-500 to-indigo-600 text-xl font-semibold text-white shadow-lg shadow-blue-600/30">
             {user?.name?.[0] ?? "?"}
           </div>
 
           {editingProfile ? (
-            <form onSubmit={handleSaveProfile} className="flex-1 min-w-0 flex items-center gap-2">
-              <div className="flex-1 min-w-0">
+            <form onSubmit={handleSaveProfile} className="flex min-w-0 flex-1 items-center gap-2">
+              <div className="min-w-0 flex-1">
                 <input
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
                   autoFocus
-                  className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2 text-sm text-slate-900 outline-none transition-all duration-200 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10"
                 />
                 {profileError && (
-                  <p className="text-xs text-red-500 mt-1">{profileError}</p>
+                  <p className="mt-1 text-xs text-rose-500">{profileError}</p>
                 )}
-                <p className="text-sm text-gray-500 mt-1">{user?.email}</p>
+                <p className="mt-1 text-sm text-slate-500">{user?.email}</p>
               </div>
               <button
                 type="submit"
                 disabled={savingProfile}
                 aria-label="저장"
-                className="text-indigo-600 hover:text-indigo-700 shrink-0 disabled:opacity-60"
+                className="shrink-0 rounded-lg p-2 text-blue-600 transition-colors hover:bg-blue-50 disabled:opacity-60"
               >
                 <Check size={18} />
               </button>
@@ -140,7 +143,7 @@ export default function MyPage() {
                 onClick={() => setEditingProfile(false)}
                 disabled={savingProfile}
                 aria-label="취소"
-                className="text-gray-400 hover:text-gray-600 shrink-0 disabled:opacity-60"
+                className="shrink-0 rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 disabled:opacity-60"
               >
                 <X size={18} />
               </button>
@@ -148,67 +151,69 @@ export default function MyPage() {
           ) : (
             <>
               <div className="min-w-0">
-                <h1 className="text-lg font-semibold text-gray-900">{user?.name}</h1>
-                <p className="text-sm text-gray-500 mt-0.5">{user?.email}</p>
+                <h2 className="truncate text-lg font-bold text-slate-900">{user?.name}</h2>
+                <p className="mt-0.5 truncate text-sm text-slate-500">{user?.email}</p>
               </div>
               <button
                 onClick={startEditingProfile}
-                className="ml-auto text-sm border border-gray-200 rounded-lg px-4 py-2 text-gray-600 hover:border-gray-300 hover:text-gray-900 transition-colors shrink-0"
+                className="ml-auto shrink-0 rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
               >
                 프로필 수정
               </button>
             </>
           )}
-        </section>
+        </Card>
 
         {/* 내 프로젝트 */}
-        <section className="mt-10">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-semibold text-gray-900">내 프로젝트</h2>
+        <Card as="section" className="animate-rise p-6 [animation-delay:80ms]">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-bold text-slate-900">내 프로젝트</h2>
             <Link
               to="/project"
-              className="text-sm text-indigo-600 hover:text-indigo-700 font-medium"
+              className="text-sm font-semibold text-blue-600 transition-colors hover:text-blue-500"
             >
               + 새 프로젝트
             </Link>
           </div>
 
-          <div className="space-y-3">
-            {loading && (
-              <p className="text-sm text-gray-400">불러오는 중...</p>
-            )}
+          <div className="-mx-2 space-y-1">
+            {loading &&
+              [0, 1].map((i) => <Skeleton key={i} className="mx-2 h-16" />)}
 
             {!loading && projects.length === 0 && (
-              <p className="text-sm text-gray-400">아직 프로젝트가 없어요.</p>
+              <p className="px-2 py-8 text-center text-sm text-slate-400">아직 프로젝트가 없어요.</p>
             )}
 
-            {projects.map((project) => (
-              <ProjectCard key={project.id} project={project} />
+            {projects.map((project, i) => (
+              <ProjectCard key={project.id} project={project} index={i} />
             ))}
           </div>
-        </section>
+        </Card>
 
         {/* 계정 설정 */}
-        <section className="mt-12">
-          <h2 className="text-sm font-semibold text-gray-900 mb-4">계정 설정</h2>
-          <div className="border border-gray-100 rounded-xl divide-y divide-gray-100">
+        <Card as="section" className="animate-rise overflow-hidden [animation-delay:160ms]">
+          <h2 className="px-6 pt-6 pb-3 font-bold text-slate-900">계정 설정</h2>
+          <div className="divide-y divide-slate-100 border-t border-slate-100">
             <button
               onClick={() => setShowPasswordModal(true)}
-              className="w-full flex items-center gap-3 px-5 py-4 text-sm text-gray-700 hover:bg-gray-50/50 transition-colors text-left"
+              className="group flex w-full items-center gap-3 px-6 py-4 text-left text-sm text-slate-700 transition-colors hover:bg-slate-50"
             >
-              <KeyRound size={16} className="text-gray-400" />
+              <KeyRound size={16} className="text-slate-400" />
               비밀번호 변경
-              <ChevronRight size={15} className="text-gray-300 ml-auto" />
+              <ChevronRight
+                size={15}
+                className="ml-auto text-slate-300 transition-transform duration-300 group-hover:translate-x-0.5"
+              />
             </button>
             <button
               onClick={handleLogout}
-              className="w-full flex items-center gap-3 px-5 py-4 text-sm text-red-500 hover:bg-red-50/40 transition-colors text-left"
+              className="flex w-full items-center gap-3 px-6 py-4 text-left text-sm text-rose-500 transition-colors hover:bg-rose-50/60"
             >
               <LogOut size={16} />
               로그아웃
             </button>
           </div>
-        </section>
+        </Card>
       </main>
 
       <Footer />

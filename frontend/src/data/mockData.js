@@ -20,6 +20,7 @@ export const VERIFICATION_STATUS_TONE = {
   "불일치": "missing",
   "미구현 후보": "missing",
   "확인필요": "partial",
+  "미판정": "idle",
 };
 
 export const SIDE_NAV = [

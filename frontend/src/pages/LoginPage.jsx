@@ -2,23 +2,9 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import FormField from "../components/FormField";
+import AuthShell from "../components/AuthShell";
+import { Button } from "../components/ui";
 import { login } from "../api/auth";
-
-function AuthShell({ children }) {
-  return (
-    <div
-      className="min-h-[calc(100vh-73px)] flex items-center justify-center px-4 py-16"
-      style={{
-        background:
-          "linear-gradient(135deg, #f7f8fd 0%, #eef1fc 60%, #e4e9fb 100%)",
-      }}
-    >
-      <div className="w-full max-w-sm bg-white rounded-2xl border border-gray-100 shadow-sm p-8">
-        {children}
-      </div>
-    </div>
-  );
-}
 
 function LoginPage() {
   const navigate = useNavigate();
@@ -51,24 +37,24 @@ function LoginPage() {
   };
 
   return (
-    <AuthShell>
-      <div className="flex flex-col items-center mb-6">
-        <div className="w-9 h-9 rounded-lg bg-gray-900 text-white font-semibold flex items-center justify-center mb-3">
-          S
-        </div>
-
-        <h1 className="text-lg font-semibold text-gray-900">
+    <AuthShell
+      eyebrow="WELCOME BACK"
+      headline={"Good to see\nyou again"}
+      description="기획서와 코드 사이의 간극, 다시 확인할 시간이에요."
+    >
+      <div className="mb-8">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
           다시 오신 것을 환영해요
         </h1>
 
-        <p className="text-sm text-gray-500 mt-1">
+        <p className="mt-2 text-sm text-slate-500">
           SpecPilot 계정으로 로그인하세요
         </p>
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="space-y-4"
+        className="space-y-5"
       >
         <FormField
           label="이메일"
@@ -89,7 +75,7 @@ function LoginPage() {
         />
 
         {error && (
-          <p className="text-sm text-red-500">
+          <p className="animate-fade-in rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-600">
             {error}
           </p>
         )}
@@ -97,27 +83,23 @@ function LoginPage() {
         <div className="flex justify-end">
           <button
             type="button"
-            className="text-xs text-gray-400 hover:text-gray-600"
+            className="text-xs text-slate-400 transition-colors hover:text-slate-600"
           >
             비밀번호를 잊으셨나요?
           </button>
         </div>
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-gray-800 transition-colors disabled:opacity-60"
-        >
+        <Button type="submit" size="lg" disabled={submitting} className="w-full">
           {submitting ? "로그인 중..." : "로그인"}
-        </button>
+        </Button>
       </form>
 
-      <p className="text-center text-sm text-gray-500 mt-6">
+      <p className="mt-8 text-center text-sm text-slate-500">
         아직 계정이 없으신가요?{" "}
 
         <button
           onClick={() => navigate("/signup")}
-          className="text-indigo-600 font-medium hover:text-indigo-700"
+          className="font-semibold text-blue-600 transition-colors hover:text-blue-500"
         >
           회원가입
         </button>

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Header from "../components/Header";
 import UploadDropzone from "../components/UploadDropzone";
+import PageHero from "../components/PageHero";
+import { Button, Card } from "../components/ui";
 import { createProject } from "../api/analysis";
 
 export default function NewProjectUploadPage() {
@@ -20,12 +22,7 @@ export default function NewProjectUploadPage() {
         <p className="text-sm text-slate-500">
           프로젝트 이름 정보가 없어요. 목록에서 다시 시작해 주세요.
         </p>
-        <button
-          onClick={() => navigate("/project")}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          프로젝트 목록으로 이동
-        </button>
+        <Button onClick={() => navigate("/project")}>프로젝트 목록으로 이동</Button>
       </div>
     );
   }
@@ -47,44 +44,52 @@ export default function NewProjectUploadPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header showBack onBack={() => navigate("/project")} />
+      <Header showBack onBack={() => navigate("/project")} overlay />
 
-      <main className="mx-auto max-w-xl px-6 py-12">
-        <h1 className="text-xl font-semibold text-slate-900">{name}</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          기획서와 코드를 함께 업로드하면 프로젝트가 만들어져요.
-        </p>
+      <PageHero
+        eyebrow="NEW PROJECT · 2 / 2"
+        title={name}
+        description="기획서와 코드를 함께 업로드하면 프로젝트가 만들어져요."
+      />
 
-        <div className="mt-6 space-y-4 rounded-xl border border-slate-200 bg-white p-6">
-          <UploadDropzone
-            label="요구사항 문서"
-            required
-            fileName={specFile?.name}
-            placeholder="기획서 · 요구사항 문서를 업로드하세요"
-            hint="PDF, Word, 엑셀, 파워포인트, 텍스트, 마크다운"
-            accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.md"
-            onFileSelected={setSpecFile}
-          />
-          <UploadDropzone
-            label="코드 파일"
-            required
-            fileName={codeFile?.name}
-            placeholder="ZIP 파일을 업로드하세요"
-            hint="소스 코드 디렉토리가 포함된 아카이브"
-            accept=".zip"
-            onFileSelected={setCodeFile}
-          />
-        </div>
+      <main className="relative mx-auto -mt-16 max-w-3xl px-6 pb-20">
+        <Card className="animate-rise p-6 sm:p-8">
+          <div className="grid gap-5 sm:grid-cols-2">
+            <UploadDropzone
+              label="요구사항 문서"
+              required
+              fileName={specFile?.name}
+              placeholder="기획서 · 요구사항 문서를 업로드하세요"
+              hint="PDF, Word, 엑셀, 파워포인트, 텍스트, 마크다운"
+              accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.md"
+              onFileSelected={setSpecFile}
+            />
+            <UploadDropzone
+              label="코드 파일"
+              required
+              fileName={codeFile?.name}
+              placeholder="ZIP 파일을 업로드하세요"
+              hint="소스 코드 디렉토리가 포함된 아카이브"
+              accept=".zip"
+              onFileSelected={setCodeFile}
+            />
+          </div>
 
-        {error && <p className="mt-4 text-sm text-red-500">{error}</p>}
+          {error && (
+            <p className="mt-5 animate-fade-in rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600">
+              {error}
+            </p>
+          )}
 
-        <button
-          onClick={handleSubmit}
-          disabled={!canSubmit}
-          className="mt-6 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {submitting ? "프로젝트 생성 중..." : "프로젝트 생성"}
-        </button>
+          <div className="mt-8 flex items-center justify-between gap-4 border-t border-slate-100 pt-6">
+            <p className="text-xs text-slate-400">
+              {specFile && codeFile ? "준비 완료! 프로젝트를 만들어 보세요." : "두 파일을 모두 올려 주세요."}
+            </p>
+            <Button size="lg" onClick={handleSubmit} disabled={!canSubmit}>
+              {submitting ? "프로젝트 생성 중..." : "프로젝트 생성"}
+            </Button>
+          </div>
+        </Card>
       </main>
     </div>
   );

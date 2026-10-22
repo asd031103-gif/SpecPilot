@@ -4,7 +4,7 @@ import { isLoggedIn } from "./api/session";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import SignupPage from "./pages/SignupPage";
-import MyPage from "./pages/Mypage";
+import MyPage from "./pages/MyPage";
 import ProjectListPage from "./pages/ProjectListPage";
 import NewProjectUploadPage from "./pages/NewProjectUploadPage";
 import ProjectDetailPage from "./pages/ProjectDetailPage";

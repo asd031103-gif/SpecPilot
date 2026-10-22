@@ -1,15 +1,95 @@
+import { useEffect } from "react";
+
+const BUTTON_VARIANTS = {
+  primary:
+    "bg-blue-600 text-white shadow-sm shadow-blue-600/25 hover:bg-blue-500 hover:shadow-md hover:shadow-blue-600/30",
+  secondary:
+    "border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50",
+  light: "bg-white text-slate-900 shadow-lg shadow-blue-500/20 hover:bg-blue-50",
+  danger: "bg-rose-600 text-white hover:bg-rose-500",
+};
+
+const BUTTON_SIZES = {
+  sm: "px-3 py-2 text-sm",
+  md: "px-4 py-2.5 text-sm",
+  lg: "px-5 py-3 text-sm",
+};
+
+export function Button({
+  variant = "primary",
+  size = "md",
+  type = "button",
+  className = "",
+  ...props
+}) {
+  return (
+    <button
+      type={type}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]} ${className}`}
+      {...props}
+    />
+  );
+}
+
+export function Card({ as: Tag = "div", className = "", ...props }) {
+  return (
+    <Tag
+      className={`rounded-2xl bg-white shadow-sm shadow-slate-900/[0.03] ring-1 ring-slate-900/[0.06] ${className}`}
+      {...props}
+    />
+  );
+}
+
+export function Skeleton({ className = "" }) {
+  return <div className={`animate-pulse rounded-xl bg-slate-200/60 ${className}`} />;
+}
+
+export function Modal({ onClose, className = "", children }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-8">
+      <div className="absolute inset-0 animate-fade-in bg-slate-950/50 backdrop-blur-sm" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        className={`relative w-full animate-modal-in rounded-3xl bg-white shadow-2xl shadow-slate-900/20 ring-1 ring-slate-900/5 ${className}`}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function StatusBadge({ tone, children }) {
   const styles = {
-    progress: "bg-blue-50 text-blue-600",
-    done: "bg-emerald-50 text-emerald-600",
-    todo: "bg-amber-50 text-amber-600",
-    partial: "bg-amber-50 text-amber-600",
-    missing: "bg-rose-50 text-rose-600",
+    progress: "bg-blue-50 text-blue-700 ring-blue-600/15",
+    done: "bg-emerald-50 text-emerald-700 ring-emerald-600/15",
+    todo: "bg-amber-50 text-amber-700 ring-amber-600/15",
+    partial: "bg-amber-50 text-amber-700 ring-amber-600/15",
+    missing: "bg-rose-50 text-rose-700 ring-rose-600/15",
+  };
+  const dots = {
+    progress: "bg-blue-500",
+    done: "bg-emerald-500",
+    todo: "bg-amber-500",
+    partial: "bg-amber-500",
+    missing: "bg-rose-500",
   };
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${styles[tone]}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${styles[tone]}`}
     >
+      <span className="relative flex h-1.5 w-1.5">
+        {tone === "progress" && (
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
+        )}
+        <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${dots[tone]}`} />
+      </span>
       {children}
     </span>
   );
@@ -24,18 +104,37 @@ export function ProgressBar({ value, tone = "blue", className = "w-40" }) {
   return (
     <div className={`h-1.5 overflow-hidden rounded-full bg-slate-100 ${className}`}>
       <div
-        className={`h-full rounded-full ${colors[tone]}`}
+        className={`h-full rounded-full transition-[width] duration-700 ease-expo ${colors[tone]}`}
         style={{ width: `${value}%` }}
       />
     </div>
   );
 }
 
-export function StatCard({ label, value, sub, valueClass = "text-slate-900" }) {
+export function StatCard({
+  label,
+  value,
+  sub,
+  valueClass = "text-slate-900",
+  icon: Icon,
+  delay = 0,
+}) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5">
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className={`mt-2 text-2xl font-semibold ${valueClass}`}>{value}</p>
+    <div
+      style={{ animationDelay: `${delay}ms` }}
+      className="group animate-rise rounded-2xl bg-white p-5 shadow-sm shadow-slate-900/[0.03] ring-1 ring-slate-900/[0.06] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-slate-900/[0.06]"
+    >
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-slate-500">{label}</p>
+        {Icon && (
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-50 text-slate-400 transition-colors duration-300 group-hover:bg-blue-50 group-hover:text-blue-600">
+            <Icon className="h-4 w-4" />
+          </span>
+        )}
+      </div>
+      <p className={`mt-3 truncate font-display text-3xl font-semibold tracking-tight ${valueClass}`}>
+        {value}
+      </p>
       <p className="mt-1 text-xs text-slate-400">{sub}</p>
     </div>
   );
@@ -43,12 +142,13 @@ export function StatCard({ label, value, sub, valueClass = "text-slate-900" }) {
 
 export function ResultTone({ tone, children }) {
   const styles = {
-    done: "text-emerald-600 bg-emerald-50",
-    partial: "text-amber-600 bg-amber-50",
-    missing: "text-rose-600 bg-rose-50",
+    done: "text-emerald-700 bg-emerald-50 ring-emerald-600/15",
+    partial: "text-amber-700 bg-amber-50 ring-amber-600/15",
+    missing: "text-rose-700 bg-rose-50 ring-rose-600/15",
+    idle: "text-slate-500 bg-slate-100 ring-slate-500/10",
   };
   return (
-    <span className={`rounded-md px-2 py-1 text-xs font-medium ${styles[tone]}`}>
+    <span className={`rounded-md px-2 py-1 text-xs font-medium ring-1 ring-inset ${styles[tone]}`}>
       {children}
     </span>
   );

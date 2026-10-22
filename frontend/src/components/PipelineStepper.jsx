@@ -17,54 +17,64 @@ export default function PipelineStepper({ status, stage }) {
   const hasError = status === "error";
 
   return (
-    <div className="flex items-center">
+    <ol className="flex w-full min-w-[520px] items-start">
       {STEPS.map((step, index) => {
         const done = index < currentIndex;
         const active = index === currentIndex;
+        const last = index === STEPS.length - 1;
         return (
-          <div key={step.key} className="flex items-center">
-            <div className="flex flex-col items-center gap-1.5">
-              <span
-                className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${
-                  active && hasError
-                    ? "border-2 border-rose-500 text-rose-500"
-                    : done
-                    ? "bg-blue-600 text-white"
-                    : active
-                    ? "border-2 border-blue-600 text-blue-600"
-                    : "border border-slate-200 text-slate-400"
-                }`}
-              >
-                {active && hasError ? (
-                  <X className="h-3.5 w-3.5" />
-                ) : done ? (
-                  <Check className="h-3.5 w-3.5" />
-                ) : (
-                  index + 1
+          <li key={step.key} className={`flex items-start ${last ? "" : "flex-1"}`}>
+            <div className="flex flex-col items-center gap-2.5">
+              <span className="relative flex h-10 w-10 items-center justify-center">
+                {active && !hasError && (
+                  <span className="absolute inset-0 animate-ping rounded-full bg-blue-400/30" />
                 )}
+                <span
+                  className={`relative flex h-10 w-10 items-center justify-center rounded-full text-sm font-semibold transition-all duration-500 ${
+                    active && hasError
+                      ? "bg-rose-50 text-rose-500 ring-2 ring-rose-500"
+                      : done
+                      ? "bg-linear-to-br from-blue-500 to-indigo-600 text-white shadow-md shadow-blue-600/30"
+                      : active
+                      ? "bg-white text-blue-600 ring-2 ring-blue-600"
+                      : "bg-slate-50 text-slate-400 ring-1 ring-slate-200"
+                  }`}
+                >
+                  {active && hasError ? (
+                    <X className="h-4 w-4" />
+                  ) : done ? (
+                    <Check className="h-4 w-4" />
+                  ) : (
+                    index + 1
+                  )}
+                </span>
               </span>
               <span
                 className={`whitespace-nowrap text-xs ${
                   active
                     ? hasError
-                      ? "font-medium text-rose-500"
-                      : "font-medium text-blue-600"
+                      ? "font-semibold text-rose-500"
+                      : "font-semibold text-blue-600"
+                    : done
+                    ? "text-slate-600"
                     : "text-slate-400"
                 }`}
               >
                 {step.label}
               </span>
             </div>
-            {index < STEPS.length - 1 && (
-              <div
-                className={`mx-2 mb-4 h-px w-10 ${
-                  done ? "bg-blue-600" : "bg-slate-200"
-                }`}
-              />
+            {!last && (
+              <div className="mx-3 mt-5 h-0.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className={`h-full rounded-full bg-linear-to-r from-blue-500 to-indigo-500 transition-all duration-1000 ease-expo ${
+                    done ? "w-full" : "w-0"
+                  }`}
+                />
+              </div>
             )}
-          </div>
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 }
