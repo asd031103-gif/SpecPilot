@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   LayoutGrid,
@@ -22,6 +22,8 @@ import Header from "../components/Header";
 import PageHero from "../components/PageHero";
 import { Button, Card, StatCard, StatusBadge, ResultTone } from "../components/ui";
 import PipelineStepper from "../components/PipelineStepper";
+import { GroupedRequirementList, RequirementFilterBar } from "../components/RequirementFilters";
+import { useRequirementFilters } from "../hooks/useRequirementFilters";
 import {
   PROJECT_STATUS_LABEL,
   PROJECT_STATUS_TONE,
@@ -79,30 +81,41 @@ function LoadingPanel({ text }) {
 }
 
 function RequirementsOverview({ requirementsData }) {
+  const filters = useRequirementFilters(requirementsData.requirements);
+
   return (
     <div className="rounded-2xl bg-white shadow-sm shadow-slate-900/[0.03] ring-1 ring-slate-900/[0.06] p-6">
       <div className="flex items-center justify-between">
         <h2 className="text-base font-bold text-slate-900">추출된 요구사항</h2>
         <span className="text-sm text-slate-400">{requirementsData.summary.total}개</span>
       </div>
-      <ul className="mt-4 space-y-2">
-        {requirementsData.requirements.map((req) => (
-          <li
-            key={req.id}
-            className="rounded-xl border border-slate-100 bg-slate-50/70 transition-colors hover:border-slate-200 px-3 py-2.5"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-sm font-medium text-slate-800">{req.feature}</span>
-              <ResultTone tone={VERIFICATION_STATUS_TONE[req.status] ?? "missing"}>
-                {req.status}
-              </ResultTone>
-            </div>
-            <p className="mt-1 text-xs text-slate-400">
-              {req.condition} → {req.action}
-            </p>
-          </li>
-        ))}
-      </ul>
+      <div className="mt-4">
+        <RequirementFilterBar filters={filters} />
+      </div>
+      <div className="mt-5">
+        <GroupedRequirementList
+          groups={filters.groups}
+          renderItem={(req) => (
+            <li
+              key={req.id}
+              className="rounded-xl border border-slate-100 bg-slate-50/70 transition-colors hover:border-slate-200 px-3 py-2.5"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-medium text-slate-800">
+                  <span className="mr-2 font-mono text-[11px] text-slate-400">{req.id}</span>
+                  {req.feature}
+                </span>
+                <ResultTone tone={VERIFICATION_STATUS_TONE[req.status] ?? "missing"}>
+                  {req.status}
+                </ResultTone>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                {req.condition} → {req.action}
+              </p>
+            </li>
+          )}
+        />
+      </div>
     </div>
   );
 }
@@ -132,6 +145,7 @@ function ComparisonResults({ requirementsData, projectId }) {
   const [expandedReqId, setExpandedReqId] = useState(null);
   const [evidenceByReq, setEvidenceByReq] = useState({});
   const [loadingEvidenceFor, setLoadingEvidenceFor] = useState(null);
+  const filters = useRequirementFilters(requirementsData.requirements);
 
   const toggle = async (reqId) => {
     if (expandedReqId === reqId) {
@@ -157,10 +171,15 @@ function ComparisonResults({ requirementsData, projectId }) {
         항목을 클릭하면 체크리스트별 판정과 근거 코드를 볼 수 있어요.
       </p>
 
-      <ul className="mt-4 divide-y divide-slate-100">
-        {[...requirementsData.requirements]
-          .sort((a, b) => (a.status === "미판정") - (b.status === "미판정"))
-          .map((req) => {
+      <div className="mt-4">
+        <RequirementFilterBar filters={filters} />
+      </div>
+
+      <div className="mt-5">
+        <GroupedRequirementList
+          groups={filters.groups}
+          listClassName="divide-y divide-slate-100"
+          renderItem={(req) => {
           const expanded = expandedReqId === req.id;
           const evidenceByItem = {};
           for (const e of evidenceByReq[req.id] ?? []) {
@@ -220,8 +239,9 @@ function ComparisonResults({ requirementsData, projectId }) {
               )}
             </li>
           );
-        })}
-      </ul>
+          }}
+        />
+      </div>
     </div>
   );
 }
@@ -412,6 +432,16 @@ export default function ProjectDetailPage() {
   const { project, requirements, testCases, loading, error, runPipeline, setProject } =
     useAnalysisProject(id);
   const [activeNav, setActiveNav] = useState("dashboard");
+  const contentRef = useRef(null);
+
+  // 아래로 스크롤한 상태에서 탭을 바꾸면 새 탭의 맨 위부터 보이게 한다
+  const selectNav = (key) => {
+    setActiveNav(key);
+    const el = contentRef.current;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top + window.scrollY - 96; // 고정 헤더 높이만큼 여유
+    if (window.scrollY > top) window.scrollTo({ top });
+  };
 
   const goBack = () => navigate("/project");
   const proj = project;
@@ -467,7 +497,7 @@ export default function ProjectDetailPage() {
                       <span className="mx-2 my-1 hidden h-px bg-slate-100 lg:block" />
                     )}
                     <button
-                      onClick={() => setActiveNav(item.key)}
+                      onClick={() => selectNav(item.key)}
                       className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-all duration-200 lg:w-full ${
                         active
                           ? "bg-blue-50 font-semibold text-blue-700"
@@ -484,7 +514,7 @@ export default function ProjectDetailPage() {
           </Card>
         </aside>
 
-        <main className="min-w-0 flex-1">
+        <main ref={contentRef} className="min-w-0 flex-1">
           <div className="grid gap-4 sm:grid-cols-3">
             <StatCard
               label="요구사항 수"
@@ -509,7 +539,7 @@ export default function ProjectDetailPage() {
             />
           </div>
 
-          <div key={activeNav} className="animate-rise">
+          <div key={activeNav} className="min-h-[60vh] animate-fade-in">
             {activeNav === "dashboard" && (
               <Card className="mt-6 p-6">
                 <h2 className="text-base font-bold text-slate-900">진행 단계</h2>
@@ -625,7 +655,7 @@ export default function ProjectDetailPage() {
                     title="아직 검증 결과가 없어요"
                     description="요구사항 분석을 먼저 완료해야 코드 비교 검증 결과를 볼 수 있어요."
                     actionLabel="요구사항 분석으로 이동"
-                    onAction={() => setActiveNav("requirements")}
+                    onAction={() => selectNav("requirements")}
                   />
                 )}
                 {done && requirements && (
@@ -642,7 +672,7 @@ export default function ProjectDetailPage() {
                     title="아직 생성된 테스트 케이스가 없어요"
                     description="분석이 완료되면 테스트 사양서가 자동으로 생성돼요."
                     actionLabel="요구사항 분석으로 이동"
-                    onAction={() => setActiveNav("requirements")}
+                    onAction={() => selectNav("requirements")}
                   />
                 )}
                 {done && testCases && (
