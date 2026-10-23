@@ -1,0 +1,66 @@
+{
+  "_설명": "ThinkTree React 샘플(specpilot-react) 요구사항별 정답 코드 위치. 검색(코드 선택) 단계 평가용. ground_truth_react.json 의 _근거 를 바탕으로 2026-10-06 Claude 가 실제 줄을 확인해 작성, 사람 확인 전.",
+  "_형식": "{요구사항ID: [{file: 저장소 루트 기준 경로, lines: '시작-끝', note: 무엇을 보면 판정할 수 있는지, required: true 면 이 코드 없이는 판정 불가 / false 면 있으면 더 좋음}]}. '미구현' 요구사항은 '기능이 있어야 할 자리'(예: onBlur 가 없는 input)를 라벨로 단다.",
+  "_한계": "CSS 는 키워드 방식·트리 방식 모두 읽지 않으므로 라벨에서 뺐다 (NOTICE-001-1-3 의 notice.css 340px 높이).",
+  "LOGIN-001-2": [
+    {"file": "client/src/pages/auth/LoginPage.jsx", "lines": "77-88", "note": "이메일 input: onChange 만 있고 onBlur·형식 검사 없음", "required": true}
+  ],
+  "LOGIN-001-4": [
+    {"file": "client/src/pages/auth/LoginPage.jsx", "lines": "18-18", "note": "canSubmit 은 빈 값 여부만 검사", "required": true},
+    {"file": "client/src/pages/auth/LoginPage.jsx", "lines": "117-117", "note": "로그인 버튼 disabled={!canSubmit}", "required": true}
+  ],
+  "LOGIN-001-A": [
+    {"file": "client/src/pages/auth/LoginPage.jsx", "lines": "61-68", "note": "Google 버튼에 onClick 없음", "required": true}
+  ],
+  "LOGIN-001-E": [
+    {"file": "server/src/services/authService.js", "lines": "30-44", "note": "로그인 실패 메시지 '아이디 또는 비밀번호가 올바르지 않습니다.'", "required": true},
+    {"file": "client/src/pages/auth/LoginPage.jsx", "lines": "74-74", "note": "에러 메시지 표시 위치", "required": false}
+  ],
+  "LOGIN-002-1": [
+    {"file": "client/src/pages/auth/SignupPage.jsx", "lines": "15-23", "note": "이메일 형식 검사와 메시지 '올바른 이메일 형식으로 입력해주세요.'", "required": true}
+  ],
+  "LOGIN-002-2-1": [
+    {"file": "client/src/pages/auth/SignupPage.jsx", "lines": "25-29", "note": "비밀번호 길이만 검사", "required": true},
+    {"file": "server/src/services/authService.js", "lines": "10-19", "note": "서버 비밀번호 조합 규칙과 메시지", "required": true}
+  ],
+  "LOGIN-002-2-2": [
+    {"file": "client/src/components/common/PasswordInput.jsx", "lines": "10-14", "note": "type=password (보기 토글)", "required": true}
+  ],
+  "LOGIN-002-C": [
+    {"file": "server/src/services/authService.js", "lines": "51-53", "note": "중복 이메일 메시지 '이미 등록된 이메일입니다.'", "required": true}
+  ],
+  "LOGIN-003-A-1": [
+    {"file": "client/src/pages/auth/PasswordForgotPage.jsx", "lines": "22-32", "note": "이메일·이름 확인 결과를 exists 하나로만 받음", "required": true},
+    {"file": "client/src/pages/auth/PasswordForgotPage.jsx", "lines": "74-74", "note": "메시지 하나 '입력한 정보와 일치하는 계정이 없습니다.'", "required": true}
+  ],
+  "LOGIN-003-A-2": [
+    {"file": "client/src/pages/auth/PasswordForgotPage.jsx", "lines": "22-32", "note": "이름 불일치를 따로 구분하지 않음", "required": true},
+    {"file": "client/src/pages/auth/PasswordForgotPage.jsx", "lines": "74-74", "note": "'이름을 다시 확인해주세요.' 없음", "required": true}
+  ],
+  "NOTICE-001-1-1": [
+    {"file": "server/src/repositories/noticeRepository.js", "lines": "19-25", "note": "정렬은 있고 게시기간·게시여부 필터 없음", "required": true},
+    {"file": "client/src/pages/notices/NoticeDetailPage.jsx", "lines": "103-107", "note": "프론트 삭제 버튼 (기획: 삭제 불가)", "required": true}
+  ],
+  "NOTICE-001-1-2": [
+    {"file": "client/src/pages/notices/NoticeListPage.jsx", "lines": "21-25", "note": "컬럼 정의 (정렬 지정 없음)", "required": true},
+    {"file": "server/src/services/noticeService.js", "lines": "37-46", "note": "게시일 YYYY.MM.DD 포맷", "required": true},
+    {"file": "server/src/repositories/noticeRepository.js", "lines": "147-154", "note": "조회수 +1 (유저당 제한 없음)", "required": false}
+  ],
+  "NOTICE-001-1-3": [
+    {"file": "client/src/pages/notices/NoticeListPage.jsx", "lines": "46-56", "note": "AgGrid 에 overlayNoRowsTemplate 없음", "required": true}
+  ],
+  "NOTICE-001-2-1": [
+    {"file": "client/src/pages/notices/NoticeListPage.jsx", "lines": "49-51", "note": "paginationPageSize 25, selector [25, 50, 100]", "required": true}
+  ],
+  "NOTICE-002-1": [
+    {"file": "client/src/pages/notices/NoticeFormPage.jsx", "lines": "150-162", "note": "maxLength 50, 글자수 표시", "required": true}
+  ],
+  "NOTICE-004-7-2": [
+    {"file": "server/src/services/fileStorageService.js", "lines": "9-18", "note": "50MB 초과 시 메시지", "required": true}
+  ],
+  "MYPAGE-001-11": [
+    {"file": "client/src/pages/mypage/MyPage.jsx", "lines": "22-22", "note": "PASSWORD_PATTERN 정의", "required": true},
+    {"file": "client/src/pages/mypage/MyPage.jsx", "lines": "39-50", "note": "새 비밀번호 검증 메시지 하나", "required": true},
+    {"file": "client/src/pages/mypage/MyPage.jsx", "lines": "230-238", "note": "새 비밀번호 input type=password, onBlur 없음", "required": false}
+  ]
+}

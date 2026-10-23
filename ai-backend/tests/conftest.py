@@ -2,6 +2,12 @@
 
 fake_llm 픽스처가 Anthropic 클라이언트를 가짜로 바꿔 끼운다. 그래서 API 키 없이도
 파이프라인·DB·API 전체를 돌려볼 수 있다. 가짜는 스키마 종류를 보고 그럴듯한 답을 만든다.
+
+파이프라인 테스트는 실제 ThinkTree 데이터를 쓴다 (git 에 없으므로 직접 넣는다):
+  backend/data/thinktree/projects/specpilot        Spring 코드
+  backend/data/thinktree/projects/specpilot-react  React 코드
+  backend/output/result.json                       기획서 ver0.2 에서 뽑은 요구사항·체크리스트
+없으면 thinktree 픽스처를 쓰는 테스트는 건너뛴다.
 """
 
 from __future__ import annotations
@@ -14,8 +20,17 @@ from types import SimpleNamespace
 import pytest
 
 BACKEND = Path(__file__).resolve().parents[1]
-SAMPLE_SPEC = BACKEND / "sample" / "spec.md"
-SAMPLE_CODE = BACKEND / "sample" / "app"
+THINKTREE_SPRING = BACKEND / "data" / "thinktree" / "projects" / "specpilot"
+THINKTREE_REACT = BACKEND / "data" / "thinktree" / "projects" / "specpilot-react"
+THINKTREE_RESULT = BACKEND / "output" / "result.json"
+
+# 가짜 화면 선택: 요구사항 글에 이 단어가 있으면 이 경로의 화면을 고른다 (앞에서부터 확인)
+FAKE_SCREEN_RULES = [
+    (("중복", "가입"), "/signup"),
+    (("표시건수", "공지"), "/notices"),
+    (("새 비밀번호", "마이페이지"), "/mypage"),
+    (("로그인", "이메일"), "/login"),
+]
 
 
 class FakeMessages:
@@ -55,6 +70,7 @@ class FakeMessages:
             "original_text": original_text,
             "translated_text": "",
             "source_location": source_location,
+            "screen": "",
             "uncertainty_status": "CLEAR",
             "uncertainty_reason": "",
             "clarification_questions": [],
@@ -65,7 +81,9 @@ class FakeMessages:
         cached = any("cache_control" in b for b in messages[0]["content"])
         schema_name = output_config["format"]["schema"]["title"]
         effort = output_config.get("effort")
-        self.calls.append({"model": model, "schema": schema_name, "cached": cached, "effort": effort, "kwargs": kwargs, "text": user_text})
+        system_cached = any("cache_control" in b for b in system)
+        self.calls.append({"model": model, "schema": schema_name, "cached": cached, "system_cached": system_cached,
+                           "effort": effort, "kwargs": kwargs, "text": user_text})
         if self.truncate_next:
             self.truncate_next = False
             return SimpleNamespace(
@@ -84,6 +102,37 @@ class FakeMessages:
                 cache_creation_input_tokens=1000 if cached and len(self.calls) == 1 else 0,
             ),
         )
+
+    @staticmethod
+    def _verification(item: dict) -> dict:
+        rid = item["requirement_id"]
+        if rid in ("LOGIN-002-C", "REQ-001"):
+            return {
+                "checklist_item_id": item["id"],
+                "status": "불일치",
+                "evidence": [{"file": "src/main/java/kr/co/thinktree/hansunguv/service/MemberService.java",
+                              "start_line": 54, "end_line": 56, "note": "이미 등록된 이메일입니다."}],
+                "reason": "메시지 문구가 기획서와 다르다",
+                "confidence": "HIGH",
+            }
+        if rid == "NOTICE-001-2-1":
+            return {
+                "checklist_item_id": item["id"],
+                "status": "구현",
+                "evidence": [{"file": "notice-list.js", "start_line": 19, "end_line": 21, "note": "25, [25, 50, 100]"}],
+                "reason": "표시건수 선택",
+                "confidence": "high",
+            }
+        if rid == "MYPAGE-001-11":
+            # 일부러 보여주지 않은 줄을 인용 -> grounding 이 걸러야 함
+            return {
+                "checklist_item_id": item["id"],
+                "status": "부분구현",
+                "evidence": [{"file": "MemberService.java", "start_line": 900, "end_line": 910, "note": "?"}],
+                "reason": "메시지 다름",
+                "confidence": "medium",
+            }
+        return {"checklist_item_id": item["id"], "status": "미구현 후보", "evidence": [], "reason": "없음", "confidence": "medium"}
 
     def _answer(self, schema: str, text: str) -> dict:
         if schema == "RequirementDraftList":
@@ -221,38 +270,22 @@ class FakeMessages:
                     {"id": f"{rid}-C2", "requirement_id": rid, "category": "ERROR", "description": f"{rid} 오류 처리", "keywords": kw},
                 ]
             }
-        if schema == "Verification":
-            item = json.loads(text.split("확인할 항목:\n", 1)[1])
-            rid = item["requirement_id"]
-            if rid == "REQ-004":
-                return {
-                    "checklist_item_id": item["id"],
-                    "status": "불일치",
-                    "evidence": [
-                        {"file": "auth_service.py", "start_line": 9, "end_line": 9, "note": "상수"},
-                        {"file": "auth_service.py", "start_line": 61, "end_line": 62, "note": "잠금"},
-                    ],
-                    "reason": "MAX_LOGIN_FAILURES = 10",
-                    "confidence": "HIGH",
-                }
-            if rid == "REQ-006":
-                return {"checklist_item_id": item["id"], "status": "미구현 후보", "evidence": [], "reason": "없음", "confidence": "medium"}
-            if rid == "REQ-007":
-                # 일부러 보여주지 않은 줄을 인용 -> grounding 이 걸러야 함
-                return {
-                    "checklist_item_id": item["id"],
-                    "status": "부분구현",
-                    "evidence": [{"file": "auth_service.py", "start_line": 900, "end_line": 910, "note": "?"}],
-                    "reason": "길이만 검사",
-                    "confidence": "medium",
-                }
-            return {
-                "checklist_item_id": item["id"],
-                "status": "구현",
-                "evidence": [{"file": "sample/app/auth_service.py", "start_line": 52, "end_line": 55, "note": "ok"}],
-                "reason": "ok",
-                "confidence": "high",
-            }
+        if schema in ("NodeSummaryList", "ScreenSummaryList"):
+            keys = re.findall(r"^\[([NS]\d+)\]", text, flags=re.M)
+            return {"summaries": [{"key": k, "summary": f"{k} 요약"} for k in keys]}
+        if schema == "ScreenSelection":
+            req_text = text.split("요구사항:\n", 1)[1]
+            routes = {k: [r.strip() for r in rs.split(",")] for k, rs in re.findall(r"^\[(S\d+)\] 경로: ([^|]+)\|", text, flags=re.M)}
+            for words, route in FAKE_SCREEN_RULES:
+                if any(w in req_text for w in words):
+                    return {"screens": [{"key": k, "reason": f"{route} 화면"} for k, rs in routes.items() if route in rs][:1]}
+            return {"screens": []}
+        if schema == "ComponentSelection":
+            keys = re.findall(r"^\[(C\d+)\]", text, flags=re.M)
+            return {"components": [{"key": k, "reason": "관련"} for k in keys]}
+        if schema == "VerificationList":
+            items = json.loads(text.split("항목마다 판정 하나씩):\n", 1)[1])
+            return {"verifications": [self._verification(item) for item in items]}
         if schema == "TestCaseList":
             m = re.search(r"테스트 ID 는 (TC-\d{3})-1", text)
             prefix = m.group(1) if m else "TC-000"
@@ -273,9 +306,46 @@ class FakeMessages:
         raise AssertionError(f"알 수 없는 스키마: {schema}")
 
 
+class FakeBatches:
+    """client.messages.batches 흉내. 제출하면 바로 끝난 것으로 보고, 요청마다 FakeMessages.create 로 답한다."""
+
+    def __init__(self, messages: FakeMessages) -> None:
+        self.messages = messages
+        self.submitted: list[list[dict]] = []
+        self.fail_ids: set[str] = set()   # 여기 넣은 custom_id 는 errored 로 돌려준다
+
+    def create(self, *, requests):
+        self.submitted.append(requests)
+        return SimpleNamespace(id=f"batch-{len(self.submitted)}", processing_status="ended",
+                               request_counts=SimpleNamespace(processing=0))
+
+    def retrieve(self, batch_id):
+        return SimpleNamespace(id=batch_id, processing_status="ended", request_counts=SimpleNamespace(processing=0))
+
+    def results(self, batch_id):
+        requests = self.submitted[int(batch_id.split("-")[1]) - 1]
+        for req in reversed(requests):   # 실제 API 처럼 순서를 보장하지 않는다
+            if req["custom_id"] in self.fail_ids:
+                yield SimpleNamespace(custom_id=req["custom_id"], result=SimpleNamespace(type="errored"))
+                continue
+            message = self.messages.create(**req["params"])
+            yield SimpleNamespace(custom_id=req["custom_id"], result=SimpleNamespace(type="succeeded", message=message))
+
+
+@pytest.fixture(autouse=True)
+def isolated_result_cache(monkeypatch, tmp_path):
+    """응답 재사용 캐시를 테스트마다 빈 임시 폴더로. (안 그러면 앞 테스트의 응답이 다음 테스트에 섞인다)"""
+    from specpilot import config
+
+    monkeypatch.setattr(config, "RESULT_CACHE_DIR", tmp_path / "llm_cache")
+    return tmp_path / "llm_cache"
+
+
 @pytest.fixture
 def fake_llm(monkeypatch):
-    fake = SimpleNamespace(messages=FakeMessages())
+    messages = FakeMessages()
+    fake = SimpleNamespace(messages=messages)
+    messages.batches = FakeBatches(messages)
     import specpilot.llm.client as client_module
 
     monkeypatch.setattr(client_module, "_get_client", lambda: fake)
@@ -283,5 +353,46 @@ def fake_llm(monkeypatch):
 
 
 @pytest.fixture
-def sample_paths():
-    return SAMPLE_SPEC, SAMPLE_CODE
+def thinktree():
+    """(Spring 코드, React 코드, result.json). 없으면 무엇을 넣어야 하는지 알려 주고 건너뛴다."""
+    missing = [p for p in (THINKTREE_SPRING, THINKTREE_REACT, THINKTREE_RESULT) if not p.exists()]
+    if missing:
+        pytest.skip("ThinkTree 데이터가 없습니다. 다음을 넣고 다시 실행하세요: " + ", ".join(str(m.relative_to(BACKEND)) for m in missing))
+    return THINKTREE_SPRING, THINKTREE_REACT, THINKTREE_RESULT
+
+
+# 1단계(추출·체크리스트) 테스트용 기획서 문장. 가짜 LLM 은 "- REQ-001: ..." 줄을 요구사항 하나로 뽑는다.
+STAGE1_SPEC = """# 회원 로그인 기능 기획서 (테스트용)
+
+## 1. 로그인
+
+- REQ-001: 사용자는 아이디와 비밀번호를 입력하여 로그인한다. 아이디가 존재하고 비밀번호가 일치하면 로그인에 성공한다.
+- REQ-002: 아이디가 존재하지 않거나 비밀번호가 일치하지 않으면 "아이디 또는 비밀번호가 올바르지 않습니다" 메시지를 반환한다.
+- REQ-003: 로그인에 성공하면 해당 계정의 로그인 실패 횟수를 0으로 초기화한다.
+
+## 2. 계정 잠금
+
+- REQ-004: 비밀번호를 5회 연속 잘못 입력하면 계정을 잠금 상태로 변경한다.
+- REQ-005: 잠금 상태인 계정으로 로그인을 시도하면 "계정이 잠겨 있습니다" 메시지를 반환한다.
+- REQ-006: 관리자는 잠긴 계정의 잠금을 해제할 수 있으며, 해제 시 로그인 실패 횟수도 0으로 초기화한다.
+
+## 3. 비밀번호 정책
+
+- REQ-007: 비밀번호는 8자 이상이어야 하며 영문과 숫자를 모두 포함해야 한다.
+"""
+
+
+@pytest.fixture
+def stage1_spec(tmp_path):
+    """1단계 테스트용 기획서 파일 (요구사항 7개)."""
+    path = tmp_path / "spec.md"
+    path.write_text(STAGE1_SPEC, encoding="utf-8")
+    return path
+
+
+@pytest.fixture(autouse=True)
+def _codemap_dir(tmp_path, monkeypatch):
+    """테스트가 만드는 코드 지도는 임시 폴더에 저장한다 (output/codemap 을 건드리지 않게)."""
+    import specpilot.codemap.build as build_module
+
+    monkeypatch.setattr(build_module, "CODEMAP_DIR", tmp_path / "codemap")

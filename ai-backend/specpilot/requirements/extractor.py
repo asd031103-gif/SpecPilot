@@ -12,7 +12,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 from specpilot.config import DEFAULT_PARALLEL
-from specpilot.llm.client import call_llm
+from specpilot.llm.client import call_llm, call_llm_batch
 from specpilot.llm.usage import UsageRecord
 from specpilot.requirements.normalizer import normalize_requirements
 from specpilot.schemas import Requirement, RequirementDraftList, draft_to_requirement
@@ -92,19 +92,22 @@ def split_document(text: str, max_chars: int = MAX_PART_CHARS) -> list[str]:
     return parts
 
 
+def _part_block(index: int, total: int, part: str, source_document: str) -> str:
+    # [추가] 프롬프트가 source_document/source_location을 채울 수 있도록 문서명을 전달한다.
+    return (
+        f"[원본 문서: {source_document}]\n"
+        f"[기획서 {index}/{total} 부분]\n"
+        f"---\n{part}\n---"
+    )
+
+
 def _extract_part(
     index: int,
     total: int,
     part: str,
     source_document: str,
 ) -> tuple[list[Requirement], UsageRecord]:
-    # [추가] 프롬프트가 source_document/source_location을 채울 수 있도록 문서명을 전달한다.
-    block = (
-        f"[원본 문서: {source_document}]\n"
-        f"[기획서 {index}/{total} 부분]\n"
-        f"---\n{part}\n---"
-    )
-    result, usage = call_llm("extract_requirements", [block], RequirementDraftList)
+    result, usage = call_llm("extract_requirements", [_part_block(index, total, part, source_document)], RequirementDraftList)
     return [draft_to_requirement(d, source_document) for d in result.requirements], usage
 
 
@@ -129,11 +132,13 @@ def extract_requirements(
     parallel: int = DEFAULT_PARALLEL,
     *,
     source_document: str = "입력 문서",
+    batch: bool = False,
 ) -> tuple[list[Requirement], list[UsageRecord]]:
     """기획서 텍스트에서 요구사항을 추출한다.
 
     source_document는 UI·API·스크립트가 실제 업로드 파일명으로 넘겨야 한다.
     호출부가 아직 파일명을 넘기지 않은 경우에도 구조화 출력은 유지하도록 기본값을 둔다.
+    batch=True 면 조각들을 Message Batches API 로 한 번에 보낸다 (단가 50%, 결과가 늦게 옴. CLI 전용).
     """
     # [추가] 스캔 PDF·빈 파일·파싱 실패로 텍스트가 없을 때 조용히 0건 처리하지 않는다.
     if not spec_text or not spec_text.strip():
@@ -144,12 +149,21 @@ def extract_requirements(
     if not total:
         raise ValueError("요구사항 추출용 문서 조각을 만들지 못했습니다.")
 
-    if parallel > 1 and total > 1:
-        with ThreadPoolExecutor(max_workers=min(parallel, total)) as pool:
-            outputs = list(
+    if batch:
+        answers = call_llm_batch(
+            "extract_requirements",
+            [[_part_block(i, total, part, source_document)] for i, part in enumerate(parts, start=1)],
+            RequirementDraftList,
+        )
+        outputs = [([draft_to_requirement(d, source_document) for d in r.requirements], u) for r, u in answers]
+    elif parallel > 1 and total > 1:
+        # 첫 조각을 먼저 끝내 system 프롬프트 캐시를 만든 뒤 나머지를 병렬로 (runner._map_requirements 의 warm_first 참고)
+        outputs = [_extract_part(1, total, parts[0], source_document)]
+        with ThreadPoolExecutor(max_workers=min(parallel, total - 1)) as pool:
+            outputs += list(
                 pool.map(
                     lambda ip: _extract_part(ip[0], total, ip[1], source_document),
-                    enumerate(parts, start=1),
+                    enumerate(parts[1:], start=2),
                 )
             )
     else:

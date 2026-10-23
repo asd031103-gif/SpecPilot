@@ -2,7 +2,7 @@
 
     spec_text ─▶ [extract] ─▶ requirements
                  [checklist] ─▶ checklist items
-    code_root ─▶ chunk/index ─▶ [verify] ─▶ verifications (+ 요구사항별 집계)
+    code_root ─▶ 코드 지도(트리·요약) ─▶ 화면·컴포넌트 선택 ─▶ 맥락 확장 ─▶ [verify] ─▶ verifications (+ 요구사항별 집계)
                  [tests] ─▶ test cases
 
 - stages 로 일부 단계만 돌릴 수 있다. 앞 단계 결과는 RunResult 에 이미 있어야 한다 (DB 나 JSON 에서 불러옴).
@@ -21,18 +21,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
 
-from specpilot.code.chunker import chunk_repo
-from specpilot.code.formatting import format_chunks
-from specpilot.code.loader import load_repo
-from specpilot.code.retriever import ChunkIndex
-from specpilot.config import DEFAULT_PARALLEL
+from specpilot.codemap.build import codemap_path, load_or_build
+from specpilot.codemap.context import expand_context
+from specpilot.codemap.indexer import CodeMap
+from specpilot.codemap.navigator import select_code
+from specpilot.codemap.summarizer import summarize_codemap
+from specpilot.config import CONTEXT_DEP_DEPTH, CONTEXT_TOKEN_CAP, DEFAULT_PARALLEL, STYLE_TOKEN_CAP
 from specpilot.llm.usage import UsageRecord, UsageTracker
-from specpilot.requirements.checklist import make_checklist
+from specpilot.requirements.checklist import make_checklist, make_checklists_batch
 from specpilot.requirements.extractor import extract_requirements
 from specpilot.schemas import ChecklistItem, Requirement, RequirementStatus, TestCase, Verification
 from specpilot.testgen.generator import generate_tests
-from specpilot.verification.aggregate import requirement_status
-from specpilot.verification.verifier import VerificationOutcome, select_code_for_requirement, verify_item
+from specpilot.verification.aggregate import requirement_status, spec_review_reason
+from specpilot.verification.related import find_related
+from specpilot.verification.verifier import VerificationOutcome, verify_items
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +53,7 @@ class RunResult:
     verifications: list[Verification] = field(default_factory=list)
     test_cases: list[TestCase] = field(default_factory=list)
     shown_code: dict[str, list[dict]] = field(default_factory=dict)   # req_id -> 보여준 조각 [{file,start,end}]
+    code_selection: dict[str, dict] = field(default_factory=dict)     # req_id -> 고른 화면·컴포넌트·이유, 맥락 확장 내역
     grounding_problems: dict[str, list[str]] = field(default_factory=dict)  # item_id -> 문제들
     usage: UsageTracker = field(default_factory=UsageTracker)
 
@@ -63,7 +66,7 @@ class RunResult:
         return [v for v in self.verifications if v.checklist_item_id in ids]
 
     def requirement_statuses(self) -> list[RequirementStatus]:
-        return [requirement_status(r.id, self.verifications_of(r.id)) for r in self.requirements]
+        return [requirement_status(r.id, self.verifications_of(r.id), spec_review_reason(r)) for r in self.requirements]
 
     # ----- 저장/복원 -----
     def to_dict(self) -> dict:
@@ -73,6 +76,7 @@ class RunResult:
             "verifications": [v.model_dump(mode="json") for v in self.verifications],
             "test_cases": [t.model_dump(mode="json") for t in self.test_cases],
             "shown_code": self.shown_code,
+            "code_selection": self.code_selection,
             "grounding_problems": self.grounding_problems,
             "requirement_statuses": [s.model_dump(mode="json") for s in self.requirement_statuses()],
             "usage": self.usage.summary(),
@@ -86,6 +90,7 @@ class RunResult:
             verifications=[Verification(**v) for v in d.get("verifications", [])],
             test_cases=[TestCase(**t) for t in d.get("test_cases", [])],
             shown_code=d.get("shown_code", {}),
+            code_selection=d.get("code_selection", {}),
             grounding_problems=d.get("grounding_problems", {}),
         )
 
@@ -113,11 +118,15 @@ def _map_requirements(
     parallel: int,
     notify: ProgressFn,
     stage: str,
+    *,
+    warm_first: bool = False,
 ) -> list[T]:
     """요구사항마다 fn 을 실행하고 결과를 요구사항 순서대로 돌려준다.
 
     parallel > 1 이면 스레드 풀로 동시에 돌린다. 진행 알림(notify)은 완료 순서대로 메인 스레드에서만 부른다.
     하나라도 실패하면 나머지를 취소하고 예외를 올린다.
+    warm_first: 첫 요구사항을 먼저 끝낸 뒤 나머지를 병렬로 돌린다. system 프롬프트 캐시는 첫 응답이 나와야
+        읽을 수 있어서, 처음부터 동시에 출발하면 병렬 수만큼 캐시를 새로 쓰고(1.25배) 아무도 못 읽는다.
     """
     total = len(reqs)
     results: dict[str, T] = {}
@@ -127,10 +136,17 @@ def _map_requirements(
             results[req.id] = fn(req)
         return [results[r.id] for r in reqs]
 
-    pool = ThreadPoolExecutor(max_workers=min(parallel, total))
+    done = 0
+    rest = reqs
+    if warm_first:
+        notify(stage, 0, total, f"{reqs[0].id} 처리 중 (캐시 준비)")
+        results[reqs[0].id] = fn(reqs[0])
+        done, rest = 1, reqs[1:]
+        notify(stage, done, total, f"{reqs[0].id} 완료")
+
+    pool = ThreadPoolExecutor(max_workers=min(parallel, len(rest)))
     try:
-        futures = {pool.submit(fn, req): req for req in reqs}
-        done = 0
+        futures = {pool.submit(fn, req): req for req in rest}
         for future in as_completed(futures):
             req = futures[future]
             results[req.id] = future.result()   # 작업 중 예외는 여기서 다시 올라온다
@@ -146,20 +162,30 @@ def _map_requirements(
 def _verify_requirement(
     req: Requirement,
     items: list[ChecklistItem],
-    index: ChunkIndex,
-) -> tuple[list[VerificationOutcome], list[UsageRecord], list[dict]]:
-    """요구사항 하나: 코드 검색 1번 + 항목 수만큼 LLM 호출 (항목은 순서대로: 캐시 재사용)."""
-    chunks = select_code_for_requirement(req, items, index)
-    shown = [{"file": c.file, "start_line": c.start_line, "end_line": c.end_line, "symbol": c.symbol} for c in chunks]
-    code_block = "소스코드 (각 줄 앞의 '파일:줄번호' 를 근거로 그대로 인용할 것):\n" + format_chunks(chunks)
-    outcomes: list[VerificationOutcome] = []
-    usages: list[UsageRecord] = []
-    for item in items:
-        outcome, usage = verify_item(item, req, chunks, code_block)
-        outcomes.append(outcome)
-        if usage is not None:
-            usages.append(usage)
-    return outcomes, usages, shown
+    cm: CodeMap,
+    all_reqs: list[Requirement] | None = None,
+) -> tuple[list[VerificationOutcome], list[UsageRecord], list[dict], dict]:
+    """요구사항 하나: 화면·컴포넌트 선택 (저렴한 모델 2번) → 맥락 확장 → 항목들을 묶어 판정 (보통 1번).
+
+    all_reqs: 기획서 전체 요구사항 (--only 로 줄이기 전). 금지문의 관련 요구사항을 여기서 찾는다.
+    """
+    sel = select_code(req, items, cm)
+    selected = list(sel.components)
+    if selected:
+        selected += [n for n in cm.shared if cm.nodes[n].kind == "config"]   # application.yml 같은 설정은 항상 함께
+    ctx = expand_context(cm, selected, dep_depth=CONTEXT_DEP_DEPTH, token_cap=CONTEXT_TOKEN_CAP,
+                         style_cap=STYLE_TOKEN_CAP)
+    shown = [{"file": c.file, "start_line": c.start_line, "end_line": c.end_line, "symbol": c.symbol} for c in ctx.chunks]
+    # 고른 화면 이름 (관련 높은 순). 판정 대상 화면 후보로 보낸다 (못박지 않음).
+    screens = [f"{cm.nodes[s].name} ({', '.join(cm.screens[s].routes) or '경로 없음'})" for s in sel.screens if s in cm.screens]
+    related = find_related(req, all_reqs or [req])
+    outcomes, usages = verify_items(items, req, ctx.chunks, screens=screens, related=related)
+    log = dict(sel.log)
+    if related:
+        log["related_requirements"] = [r["id"] for r in related]
+    log["context"] = [{"id": i.node_id, "depth": i.depth, "mode": i.mode, "reason": i.reason} for i in ctx.items]
+    log["context_tokens"] = ctx.tokens
+    return outcomes, sel.usages + usages, shown, log
 
 
 def _subset(result: RunResult, ids: set[str]) -> RunResult:
@@ -172,6 +198,7 @@ def _subset(result: RunResult, ids: set[str]) -> RunResult:
         verifications=[v for v in result.verifications if v.checklist_item_id in item_ids],
         test_cases=[t for t in result.test_cases if t.requirement_id in ids],
         shown_code={k: v for k, v in result.shown_code.items() if k in ids},
+        code_selection={k: v for k, v in result.code_selection.items() if k in ids},
         grounding_problems={k: v for k, v in result.grounding_problems.items() if k in item_ids},
         usage=result.usage,
     )
@@ -191,15 +218,20 @@ def run_pipeline(
     parallel: int = DEFAULT_PARALLEL,
     source_document: str = "입력 문서",
     only_prefixes: list[str] | None = None,
+    batch: bool = False,
 ) -> RunResult:
-    """only_prefixes: 예 ["LOGIN-001", "NOTICE-002-7"] -> 그 ID 로 시작하는 요구사항만 뒤 단계에 태운다 (실험용, 비용 절약)."""
+    """only_prefixes: 예 ["LOGIN-001", "NOTICE-002-7"] -> 그 ID 로 시작하는 요구사항만 뒤 단계에 태운다 (실험용, 비용 절약).
+    batch: 추출·체크리스트를 Message Batches API 로 보낸다 (단가 50%, 결과가 몇 분~몇 시간 뒤에 옴). CLI 전용.
+    """
     result = existing or RunResult()
     notify = progress or (lambda stage, done, total, msg: log.info("[%s] %d/%d %s", stage, done, total, msg))
 
-    def _track(u: UsageRecord | list[UsageRecord] | None) -> None:
+    def _track(u: UsageRecord | list[UsageRecord] | None, requirement_id: str = "") -> None:
         if u is None:
             return
         for rec in (u if isinstance(u, list) else [u]):
+            if requirement_id and not rec.requirement_id:
+                rec.requirement_id = requirement_id
             result.usage.add(rec)
 
     # ---- 1. 요구사항 추출 (슬라이드/페이지 조각별 병렬) ----
@@ -211,6 +243,7 @@ def run_pipeline(
             spec_text,
             parallel=parallel,
             source_document=source_document,
+            batch=batch,
         )
         _track(usages)
         result.checklist, result.verifications, result.test_cases = [], [], []   # 뒤 단계 결과는 무효
@@ -218,8 +251,19 @@ def run_pipeline(
     elif not result.requirements:
         raise ValueError("요구사항이 없습니다. extract 단계를 먼저 실행하세요")
 
+    all_requirements = list(result.requirements)   # --only 로 줄이기 전 전체 (판정 때 관련 요구사항을 찾는다)
     if only_prefixes:
-        keep = [r for r in result.requirements if any(r.id.startswith(p) for p in only_prefixes)]
+        prefixes = [p.strip().rstrip("-") for p in only_prefixes if p.strip()]
+
+        def _hit(rid: str, p: str) -> bool:
+            # 접두사 뒤가 '-' 이거나 완전히 같을 때만. (예전: LOGIN-002-1 이 LOGIN-002-10 까지 골랐다)
+            return rid == p or rid.startswith(p + "-")
+
+        keep = [r for r in result.requirements if any(_hit(r.id, p) for p in prefixes)]
+        missing = [p for p in prefixes if not any(_hit(r.id, p) for r in result.requirements)]
+        if missing:
+            log.warning("--only 중 일치하는 요구사항이 없는 값: %s", missing)
+            notify("filter", 0, 0, f"경고: 일치하는 요구사항 없음 {missing}")
         if not keep:
             raise ValueError(f"--only 에 해당하는 요구사항이 없습니다: {only_prefixes}")
         result = _subset(result, {r.id for r in keep})
@@ -228,10 +272,16 @@ def run_pipeline(
     # ---- 2. 체크리스트 (요구사항별 병렬) ----
     if "checklist" in stages:
         result.checklist, result.verifications, result.test_cases = [], [], []
-        outputs = _map_requirements(result.requirements, make_checklist, parallel, notify, "checklist")
-        for items, usage in outputs:
+        if batch:
+            total = len(result.requirements)
+            outputs = make_checklists_batch(
+                result.requirements, on_wait=lambda done, n: notify("checklist", done, total, f"배치 처리 중 ({done}/{n})"),
+            )
+        else:
+            outputs = _map_requirements(result.requirements, make_checklist, parallel, notify, "checklist", warm_first=True)
+        for req, (items, usage) in zip(result.requirements, outputs):
             result.checklist.extend(items)
-            _track(usage)
+            _track(usage, req.id)
         notify("checklist", len(result.requirements), len(result.requirements), f"항목 {len(result.checklist)}개")
     elif ("verify" in stages or "tests" in stages) and not result.checklist:
         raise ValueError("체크리스트가 없습니다. checklist 단계를 먼저 실행하세요")
@@ -240,19 +290,25 @@ def run_pipeline(
     if "verify" in stages:
         if code_root is None:
             raise ValueError("verify 단계에는 code_root 가 필요합니다")
-        files = load_repo(code_root, scope_paths)
-        index = ChunkIndex.build(chunk_repo(files))
-        notify("verify", 0, len(result.requirements), f"코드 {len(files)}개 파일, 조각 {len(index.chunks)}개")
+        # 1단계: 코드 지도 (트리는 매번 다시 만들고, 요약은 파일 해시가 같으면 저장본에서 이어받는다)
+        cm = load_or_build(code_root, scope_paths)
+        notify("verify", 0, len(result.requirements),
+               f"코드 지도: {cm.router}, 화면 {len(cm.screens)}개, 노드 {len(cm.nodes)}개")
+        _track(summarize_codemap(cm, parallel))
+        cm.save(codemap_path(code_root, scope_paths))
+        for w in cm.warnings:
+            log.warning("[codemap] %s", w)
 
-        result.verifications, result.shown_code, result.grounding_problems = [], {}, {}
+        result.verifications, result.shown_code, result.grounding_problems, result.code_selection = [], {}, {}, {}
         outputs = _map_requirements(
             result.requirements,
-            lambda req: _verify_requirement(req, result.items_of(req.id), index),
-            parallel, notify, "verify",
+            lambda req: _verify_requirement(req, result.items_of(req.id), cm, all_requirements),
+            parallel, notify, "verify", warm_first=True,   # 첫 판정이 지시문 캐시를 만든 뒤 나머지를 병렬로
         )
-        for req, (outcomes, usages, shown) in zip(result.requirements, outputs):
+        for req, (outcomes, usages, shown, selection_log) in zip(result.requirements, outputs):
             result.shown_code[req.id] = shown
-            _track(usages)
+            result.code_selection[req.id] = selection_log
+            _track(usages, req.id)
             for outcome in outcomes:
                 result.verifications.append(outcome.verification)
                 if outcome.grounding_problems:
@@ -267,9 +323,9 @@ def run_pipeline(
             lambda req: generate_tests(req, result.items_of(req.id), result.verifications_of(req.id)),
             parallel, notify, "tests",
         )
-        for tests, usage in outputs:
+        for req, (tests, usage) in zip(result.requirements, outputs):
             result.test_cases.extend(tests)
-            _track(usage)
+            _track(usage, req.id)
         notify("tests", len(result.requirements), len(result.requirements), f"테스트 {len(result.test_cases)}개")
 
     return result

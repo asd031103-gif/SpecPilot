@@ -7,8 +7,9 @@ keywords는 다음 코드 분석 단계에서 선택적으로 사용할 수 있�
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 
-from specpilot.llm.client import call_llm
+from specpilot.llm.client import call_llm, call_llm_batch
 from specpilot.llm.usage import UsageRecord
 from specpilot.requirements.normalizer import normalize_text, normalize_text_list
 from specpilot.schemas import ChecklistItem, ChecklistItemList, Requirement
@@ -53,24 +54,20 @@ def _fallback_item(req: Requirement) -> ChecklistItem:
     )
 
 
-def make_checklist(req: Requirement, *, strict: bool = False) -> tuple[list[ChecklistItem], UsageRecord]:
-    """요구사항 하나의 체크리스트를 만든다.
-
-    strict=False(기본): 품질 문제(0개, 중복)를 고쳐서 계속 진행한다. 병렬 실행 중 요구사항 하나 때문에
-        전체 실행이 죽지 않게 하기 위해서다. 문제는 요구사항의 validation_warnings 에 남긴다.
-    strict=True: 예전처럼 ChecklistQualityError 를 올린다 (프롬프트 품질 테스트용).
-    """
+def _checklist_block(req: Requirement) -> str:
     # 프롬프트가 실제로 읽는 필드만 보낸다. atomic_requirements·relations·경고 같은 부가 필드는 입력 토큰만 늘린다.
     fields = {"id", "feature", "condition", "action", "business_rules", "expected_result", "exception_cases",
               "requirement_type", "original_text", "source_location"}
-    block = "요구사항:\n" + json.dumps(req.model_dump(mode="json", include=fields), ensure_ascii=False, indent=2)
-    result, usage = call_llm("make_checklist", [block], ChecklistItemList)
+    return "요구사항:\n" + json.dumps(req.model_dump(mode="json", include=fields), ensure_ascii=False, indent=2)
 
+
+def _finish_checklist(req: Requirement, result: ChecklistItemList, strict: bool) -> list[ChecklistItem]:
+    """LLM 응답을 정리한다: ID 부여, 중복 제거, 0개면 대체 항목."""
     if not result.items:
         if strict:
             raise ChecklistQualityError(f"{req.id}: 체크리스트가 0개입니다.")
         req.validation_warnings.append("체크리스트 0개 -> 요구사항 자체를 확인 항목 1개로 대체")
-        return [_fallback_item(req)], usage
+        return [_fallback_item(req)]
 
     items: list[ChecklistItem] = []
     seen: set[str] = set()
@@ -87,4 +84,24 @@ def make_checklist(req: Requirement, *, strict: bool = False) -> tuple[list[Chec
         if strict:
             raise ChecklistQualityError(f"{req.id}: 같은 설명의 체크리스트 항목이 중복되었습니다.")
         req.validation_warnings.append(f"중복 체크리스트 항목 {dropped}개 제거")
-    return items, usage
+    return items
+
+
+def make_checklist(req: Requirement, *, strict: bool = False) -> tuple[list[ChecklistItem], UsageRecord]:
+    """요구사항 하나의 체크리스트를 만든다.
+
+    strict=False(기본): 품질 문제(0개, 중복)를 고쳐서 계속 진행한다. 병렬 실행 중 요구사항 하나 때문에
+        전체 실행이 죽지 않게 하기 위해서다. 문제는 요구사항의 validation_warnings 에 남긴다.
+    strict=True: 예전처럼 ChecklistQualityError 를 올린다 (프롬프트 품질 테스트용).
+    """
+    result, usage = call_llm("make_checklist", [_checklist_block(req)], ChecklistItemList)
+    return _finish_checklist(req, result, strict), usage
+
+
+def make_checklists_batch(
+    reqs: list[Requirement],
+    on_wait: Callable[[int, int], None] | None = None,
+) -> list[tuple[list[ChecklistItem], UsageRecord]]:
+    """make_checklist 와 같은 요청을 Message Batches API 로 한 번에 보낸다 (단가 50%, CLI 전용). 순서는 reqs 와 같다."""
+    answers = call_llm_batch("make_checklist", [[_checklist_block(r)] for r in reqs], ChecklistItemList, on_wait=on_wait)
+    return [(_finish_checklist(req, result, False), usage) for req, (result, usage) in zip(reqs, answers)]

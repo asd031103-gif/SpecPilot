@@ -1,0 +1,86 @@
+{
+  "_설명": "ThinkTree Spring 샘플(specpilot_projects_share.zip 의 specpilot 폴더)에 대한 요구사항 판정 정답 v1 (2026-09-29 동결). 진환 초안(9/22) + 유빈 제안본(9/23, 표시 경로·근거 파일) 을 합쳐 진환이 확정했다. 키는 기준선 v1(진환 PC stage1 결과 output/result.json, 요구사항 113개·체크리스트 212개)의 ID 를 따른다. 실험 중에는 고치지 않는다. 채점 기준은 기획서(spec_v0_2.pptx)이고, 기업 테스트 사양서는 '의도적 미개발' 과 애매한 문장의 의도를 확인할 때만 쓴다.",
+  "_라벨_원칙": "정답 라벨은 동결된 체크리스트 항목들의 판정을 합쳐서 도달할 수 있는 값이어야 한다. 항목이 묻지 않는 것(예: LOGIN-001-2 의 '로그인 자체는 된다')으로 라벨을 정하면 판정 단계가 아니라 체크리스트 단계를 채점하게 된다. '의도적 미개발' 은 라벨이 아니라 _비고 에 적는다.",
+  "_판정_기준": [
+    "1. 기획서가 명시한 문구·값·조건이 코드와 다르면 불일치 (조사·어미 차이 포함. 다른 규칙보다 우선)",
+    "2. 기획서가 '~하지 않는다 / ~할 수 없다' 고 명시한 동작을 코드가 하면 불일치 — 그 조건을 검사하는 코드가 없어서 생긴 결과라도. 단 권한·조건 가드가 의도를 만족하면 구현",
+    "3. 에러 메시지는 문자열 + 화면 표시 경로 둘 다 본다. 문자열 다르면 불일치, 같은데 표시 경로가 없으면 부분구현",
+    "4. 요구의 일부만 구현(서버 검증만 있고 포커스아웃 화면 검증 없음 등)이면 부분구현",
+    "5. 관련 코드 자체가 없거나 진입점(버튼·링크)만 있고 기능 코드·설정이 없으면 미구현 후보",
+    "6. 위치·정렬·색상 같은 시각 배치는 판정 제외"
+  ],
+
+  "LOGIN-001-2": "미구현 후보",
+  "LOGIN-001-4": "불일치",
+  "LOGIN-001-A": "미구현 후보",
+  "LOGIN-001-E": "불일치",
+  "LOGIN-002-1": "불일치",
+  "LOGIN-002-2": "불일치",
+  "LOGIN-002-C": "불일치",
+  "LOGIN-003-A": "불일치",
+  "NOTICE-001-1-2": "불일치",
+  "NOTICE-001-1-3": "구현",
+  "NOTICE-001-1-4": "불일치",
+  "NOTICE-001-1-5": "불일치",
+  "NOTICE-001-1-6": "미구현 후보",
+  "NOTICE-001-2-1": "구현",
+  "NOTICE-002-1": "구현",
+  "NOTICE-002-2-2": "불일치",
+  "NOTICE-002-7-2": "부분구현",
+  "NOTICE-004-7": "부분구현",
+  "MYPAGE-001-11": "불일치",
+
+  "_근거": {
+    "LOGIN-001-2": "로그인 화면 이메일 포커스아웃 형식 검증. auth.js 전체에 blur/형식 검사 없음, login.html 은 type=email 뿐(제출 시 브라우저 기본 검증). 체크리스트 3개가 전부 형식 검증 항목이므로 미구현 후보. (유빈 제안 '부분구현' 은 '로그인 자체는 formLogin 으로 됨' 을 포함한 것인데 그 항목이 체크리스트에 없어 도달 불가 — _라벨_원칙)",
+    "LOGIN-001-4": "기획: 입력형식이 모두 만족되면 버튼 활성화. auth.js updateLoginButton 은 값이 비어있지 않으면 활성화 (형식 검사 없음). 조건이 다름 -> 불일치",
+    "LOGIN-001-A": "login.html 에 /oauth2/authorization/google 링크만. SecurityConfig 에 oauth2Login 없음, application.yml 에 client registration 없음 -> 진입점만 존재 -> 미구현 후보. 기업 사양서 LOGIN-004 '현재 화면 유지' (의도적 미개발, _비고)",
+    "LOGIN-001-E": "인증 실패 처리는 SecurityConfig formLogin failureUrl=/login?error. 메시지 기획 '로그인 정보가 올바르지 않습니다. 다시 확인해 주세요.' vs login.html '... 다시 한번 확인해주세요.' -> 불일치",
+    "LOGIN-002-1": "회원가입(LOGIN-002) 화면. SignupForm @Email '올바른 이메일 형식이 아닙니다.' vs 기획 '이메일 형식이 올바르지 않습니다.' signup.html th:errors 로 표시는 됨(제출 시 서버 검증, 포커스아웃 아님). 문구 다름 -> 불일치. 주의: login.html 이 아니라 회원가입 화면 코드로 판정",
+    "LOGIN-002-2": "PasswordValidator 정규식으로 규칙 구현(MemberService.validationSignupForm). 메시지 기획 '비밀번호는 8자리 이상으로 구성되어야 합니다.' / '비밀번호는 문자+숫자+특수문자로 구성되어야 합니다.' vs SignupForm @Size '비밀번호는 8자 이상이어야 합니다.' / '비밀번호는 영문, 숫자, 특수문자를 포함해 8자 이상이어야 합니다.' 문자가림 type=password 구현 -> 불일치",
+    "LOGIN-002-C": "MemberService.validationSignupForm + MemberRepository.existsByEmail. 기획 '이미 가입된 이메일입니다. 입력한 이메일을 확인해주세요.' vs 코드 '이미 등록된 이메일입니다.' -> 불일치",
+    "LOGIN-003-A": "기획: 이메일 없음 / 이름 다름 두 메시지. 코드: existsByEmailAndName 한 번 검사 후 password-forgot.html '입력한 정보와 일치하는 계정이 없습니다.' 하나 (auth.js 조회로 표시 제어) -> 불일치",
+    "NOTICE-001-1-2": "원문 (3) '게시기간 미달·지남·게시여부 OFF 게시물은 프론트 화면에 게시하지 않는다' 가 금지문. NoticeService.findNoticeList 가 findAllByOrderByPinnedDescCreatedAtDesc 로 전체 조회, 필터 없음 -> 금지한 동작(OFF 게시물 게시)을 코드가 함 -> 규칙 2 로 불일치. (유빈 제안 '미구현 후보' 는 규칙 5 를 우선한 것. 조회수 1-5 와 같은 구조이므로 같은 규칙 2 를 적용. 사양서 NOTICE-LIST-001-3 '5건 표시' 는 의도적 미개발 정황, _비고)",
+    "NOTICE-001-1-3": "'프론트 화면에서 삭제할 수 없다'. 삭제 엔드포인트 /notices/{id}/delete 는 있지만 SecurityConfig hasRole(ADMIN) + detail.html th:if loginMember.admin 으로 일반 사용자에게는 버튼도 권한도 없다 -> 규칙 2 의 가드 예외 -> 구현. 원문만으로는 '관리자 포함 전면 금지' 로도 읽혀 애매하므로 기업 사양서 NOTICE-DETAIL-004(일반 사용자: 삭제 버튼 없음)·NOTICE-DELETE-001(관리자 삭제 가능)로 의도 확인 (_비고). 엔드포인트가 있다는 이유로 불일치를 주면 오답",
+    "NOTICE-001-1-4": "목록 컬럼. 게시일자 포맷 기획 YYYY/MM/DD vs NoticeListResponse DateTimeFormatter 'yyyy.MM.dd' -> 불일치. 정렬(중앙/좌측/우측)은 시각 배치로 제외(규칙 6)",
+    "NOTICE-001-1-5": "기획 '유저당 +1, 클릭할 때마다 올라가지 않는다' 가 금지문. NoticeService.findNoticeDetail 이 열람마다 Notice.increaseViewCount() 호출 -> 규칙 2 로 불일치",
+    "NOTICE-001-1-6": "빈 목록 '데이터가 없습니다' 메시지. notice-list.js / list.html 에 overlayNoRowsTemplate 등 해당 문구 없음 (ag-grid 기본 영문 문구) -> 미구현 후보",
+    "NOTICE-001-2-1": "표시건수 25/50/100. notice-list.js paginationPageSizeSelector [25, 50, 100], 기본 25 -> 구현 (ag-grid 클라이언트 페이징으로 충분. 서버 페이징은 원문에 없음)",
+    "NOTICE-002-1": "제목 50자. form.html maxlength=50 + titleCount(notice-form.js 가 n/50 갱신), NoticeForm @Size(max=50) -> 구현. 글자수 표시 위치(오른쪽 아래)는 시각 배치라 제외",
+    "NOTICE-002-2-2": "기획 '게시일이 종료일보다 늦을 수 없습니다.' vs NoticeService.createNotice '게시 종료일은 게시 시작일보다 빠를 수 없습니다.' (수정 쪽은 '게시 종료일을 ...' 로 또 다름). 추가로 form.html 은 errorMessage 를 출력하지 않아 화면에 메시지가 안 뜸. 문구 다름 우선 -> 불일치",
+    "NOTICE-002-7-2": "등록 50MB. 크기 검사는 동작: application.yml max-file-size 50MB, createNotice·FileStorageService.validateFile 에 50MB 검사 + 기획과 같은 문구. 그러나 NoticeController.create 가 errorMessage 를 모델에 넣어도 form.html 이 출력하지 않아 화면에 메시지가 안 뜸 -> 규칙 3 으로 부분구현. (추론: 50MB 초과 요청은 Spring multipart 제한에서 먼저 MaxUploadSizeExceededException 이 나고 GlobalExceptionHandler 는 IllegalArgumentException 만 처리 — 실행 확인 전)",
+    "NOTICE-004-7": "수정 첨부파일. 첨부 1개·파일명 표시·x 삭제는 edit.html + notice-form.js 로 구현. 50MB 는 updateNotice -> storeNoticeAttachment -> validateFile 로 등록과 동일하게 검사 (9/22 초안의 '수정 시 크기검사 없음' 은 오류). 메시지 미표시는 NOTICE-002-7-2 와 동일(edit.html 도 errorMessage 미출력) -> 부분구현",
+    "MYPAGE-001-11": "MemberService.changePassword 가 PasswordValidator 로 조합 검사, PasswordChangeForm @Size(min=8). 메시지가 LOGIN-002-2 와 같은 차이, 포커스아웃 검증 없음, 문자가림 type=password -> 불일치"
+  },
+
+  "_근거_파일": {
+    "LOGIN-001-2": ["login.html", "auth.js:updateLoginButton", "SecurityConfig.java:securityFilterChain"],
+    "LOGIN-001-4": ["auth.js:updateLoginButton"],
+    "LOGIN-001-A": ["login.html", "SecurityConfig.java:securityFilterChain"],
+    "LOGIN-001-E": ["login.html", "SecurityConfig.java:securityFilterChain"],
+    "LOGIN-002-1": ["SignupForm.java:SignupForm", "signup.html"],
+    "LOGIN-002-2": ["SignupForm.java:SignupForm", "PasswordValidator.java", "MemberService.java:validationSignupForm"],
+    "LOGIN-002-C": ["MemberService.java:validationSignupForm", "MemberRepository.java"],
+    "LOGIN-003-A": ["password-forgot.html", "AuthController.java:checkPasswordResetTarget", "auth.js:updatePasswordResetLookupButton"],
+    "NOTICE-001-1-2": ["NoticeService.java:findNoticeList", "NoticeRepository.java"],
+    "NOTICE-001-1-3": ["NoticeController.java:delete", "SecurityConfig.java:securityFilterChain", "detail.html"],
+    "NOTICE-001-1-4": ["NoticeListResponse.java"],
+    "NOTICE-001-1-5": ["NoticeService.java:findNoticeDetail", "Notice.java"],
+    "NOTICE-001-1-6": ["notice-list.js", "list.html"],
+    "NOTICE-001-2-1": ["notice-list.js"],
+    "NOTICE-002-1": ["form.html", "NoticeForm.java:NoticeForm", "notice-form.js"],
+    "NOTICE-002-2-2": ["NoticeService.java:createNotice", "NoticeForm.java:isValidateRange", "form.html"],
+    "NOTICE-002-7-2": ["NoticeService.java:createNotice", "FileStorageService.java:validateFile", "application.yml", "form.html"],
+    "NOTICE-004-7": ["NoticeService.java:updateNotice", "FileStorageService.java:validateFile", "application.yml", "edit.html"],
+    "MYPAGE-001-11": ["MemberService.java:changePassword", "PasswordValidator.java", "PasswordChangeForm.java"]
+  },
+
+  "_비고": {
+    "LOGIN-001-A": "기업 사양서 LOGIN-004 가 '현재 화면 유지' 를 기대 -> 의도적 미개발",
+    "NOTICE-001-1-2": "기업 사양서 NOTICE-LIST-001-3 이 시드 5건 전부 표시를 기대(1건은 게시여부 OFF) -> 의도적 미개발 정황. 라벨은 기획서 기준",
+    "NOTICE-001-1-3": "기업 사양서 NOTICE-DETAIL-004 / NOTICE-DELETE-001 로 '일반 사용자 차단, 관리자 가능' 의도 확인"
+  },
+
+  "_미확정": {
+    "NOTICE-001-1-1": "정렬. 기획 '게시일자 기준 최신순' vs 코드 pinned 우선 후 createdAt 내림차순. 등록 화면에 '고정 여부' 가 있으므로 고정 우선이 기획 의도일 가능성 -> 기업 확인 후 라벨링"
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "_설명": "ThinkTree Spring 샘플(specpilot) 요구사항별 정답 코드 위치. 검색(코드 선택) 단계 평가용. MVP_VER05 의 ground_truth_spring_v1_proposed.json '_근거_파일' 을 바탕으로 2026-10-06 Claude 가 실제 줄을 확인해 작성, 사람 확인 전.",
+  "_형식": "code_labels_react.json 과 같음. {요구사항ID: [{file, lines, note, required}]}",
+  "_ID": "키는 로컬 output/result.json(요구사항 117개) 의 ID. 제안 정답지(113개 추출) ID 와 다른 것: LOGIN-002-2→LOGIN-002-2-1, LOGIN-003-A→LOGIN-003-A-1, NOTICE-001-1-2(노출조건)→NOTICE-001-1-1, NOTICE-001-1-5(조회수)→NOTICE-001-1-2, NOTICE-002-2-2→NOTICE-004-2-2 대신 NOTICE-002-2, NOTICE-002-7-2→NOTICE-002-7, NOTICE-004-7→NOTICE-004-7-2",
+  "_한계": "application.yml(업로드 50MB 전역 제한)은 트리 방식이 노드로 만들지 않으므로 required=false 로 둔다.",
+  "LOGIN-001-2": [
+    {"file": "src/main/resources/templates/auth/login.html", "lines": "33-37", "note": "이메일 input type=email 뿐, 포커스아웃 검사 없음", "required": true},
+    {"file": "src/main/resources/static/js/auth.js", "lines": "6-12", "note": "updateLoginButton 은 빈 값 여부만", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/config/SecurityConfig.java", "lines": "33-40", "note": "formLogin(usernameParameter=email) 으로 로그인 자체는 동작", "required": false}
+  ],
+  "LOGIN-001-4": [
+    {"file": "src/main/resources/static/js/auth.js", "lines": "6-12", "note": "updateLoginButton: 값이 비어있지 않으면 활성화", "required": true}
+  ],
+  "LOGIN-001-A": [
+    {"file": "src/main/resources/templates/auth/login.html", "lines": "23-23", "note": "Google 링크만 있음", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/config/SecurityConfig.java", "lines": "15-46", "note": "oauth2Login 설정 없음", "required": true}
+  ],
+  "LOGIN-001-E": [
+    {"file": "src/main/resources/templates/auth/login.html", "lines": "29-31", "note": "실패 메시지 '... 다시 한번 확인해주세요.'", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/config/SecurityConfig.java", "lines": "33-40", "note": "failureUrl=/login?error", "required": true}
+  ],
+  "LOGIN-002-1": [
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/dto/SignupForm.java", "lines": "13-15", "note": "@Email '올바른 이메일 형식이 아닙니다.'", "required": true},
+    {"file": "src/main/resources/templates/auth/signup.html", "lines": "27-29", "note": "th:errors 로 칸 아래 표시", "required": true}
+  ],
+  "LOGIN-002-2-1": [
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/dto/SignupForm.java", "lines": "17-19", "note": "@Size(min=8) '비밀번호는 8자 이상이어야 합니다.'", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/util/PasswordValidator.java", "lines": "5-14", "note": "영문+숫자+특수 정규식", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/MemberService.java", "lines": "53-65", "note": "validationSignupForm 조합 규칙 메시지", "required": true}
+  ],
+  "LOGIN-002-C": [
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/MemberService.java", "lines": "53-56", "note": "'이미 등록된 이메일입니다.'", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/repository/MemberRepository.java", "lines": "12-12", "note": "existsByEmail", "required": false}
+  ],
+  "LOGIN-003-A-1": [
+    {"file": "src/main/resources/templates/auth/password-forgot.html", "lines": "34-36", "note": "메시지 하나 '입력한 정보와 일치하는 계정이 없습니다.'", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/controller/AuthController.java", "lines": "69-74", "note": "existsByEmailAndName 한 번에 검사", "required": true},
+    {"file": "src/main/resources/static/js/auth.js", "lines": "61-95", "note": "updatePasswordResetLookupButton 300ms 조회", "required": false}
+  ],
+  "LOGIN-003-A-2": [
+    {"file": "src/main/resources/templates/auth/password-forgot.html", "lines": "34-36", "note": "'이름을 다시 확인해주세요.' 없음", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/controller/AuthController.java", "lines": "69-74", "note": "이메일/이름 구분 없음", "required": true}
+  ],
+  "NOTICE-001-1-1": [
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/NoticeService.java", "lines": "64-71", "note": "findNoticeList 전체 조회, 기간·게시여부 필터 없음", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/repository/NoticeRepository.java", "lines": "10-10", "note": "findAllByOrderByPinnedDescCreatedAtDesc", "required": false}
+  ],
+  "NOTICE-001-1-2": [
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/NoticeService.java", "lines": "73-80", "note": "findNoticeDetail 이 열람마다 increaseViewCount", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/domain/Notice.java", "lines": "70-72", "note": "increaseViewCount", "required": false}
+  ],
+  "NOTICE-001-2-1": [
+    {"file": "src/main/resources/static/js/notice-list.js", "lines": "19-21", "note": "pagination 25, [25, 50, 100]", "required": true}
+  ],
+  "NOTICE-002-1": [
+    {"file": "src/main/resources/templates/notice/form.html", "lines": "27-32", "note": "maxlength=50, titleCount", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/dto/NoticeForm.java", "lines": "17-19", "note": "@Size(max=50)", "required": false},
+    {"file": "src/main/resources/static/js/notice-form.js", "lines": "13-16", "note": "n/50 갱신", "required": false}
+  ],
+  "NOTICE-002-2": [
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/NoticeService.java", "lines": "26-29", "note": "'게시 종료일은 게시 시작일보다 빠를 수 없습니다.'", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/dto/NoticeForm.java", "lines": "38-40", "note": "isValidateRange", "required": false}
+  ],
+  "NOTICE-002-7": [
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/NoticeService.java", "lines": "33-38", "note": "등록 시 50MB 검사 + 기획과 같은 메시지", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/FileStorageService.java", "lines": "72-84", "note": "validateFile", "required": true},
+    {"file": "src/main/resources/templates/notice/form.html", "lines": "69-76", "note": "첨부 입력·x 버튼, errorMessage 출력 없음", "required": true},
+    {"file": "src/main/resources/application.yml", "lines": "22-23", "note": "max-file-size 50MB", "required": false}
+  ],
+  "NOTICE-004-7-2": [
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/NoticeService.java", "lines": "89-119", "note": "updateNotice → storeNoticeAttachment", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/FileStorageService.java", "lines": "72-84", "note": "validateFile 50MB", "required": true},
+    {"file": "src/main/resources/application.yml", "lines": "22-23", "note": "max-file-size 50MB", "required": false}
+  ],
+  "MYPAGE-001-11": [
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/service/MemberService.java", "lines": "91-107", "note": "changePassword 조합 규칙 메시지", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/util/PasswordValidator.java", "lines": "5-14", "note": "정규식", "required": true},
+    {"file": "src/main/java/kr/co/thinktree/hansunguv/dto/PasswordChangeForm.java", "lines": "14-16", "note": "@Size(min=8) 메시지", "required": true}
+  ]
+}

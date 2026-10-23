@@ -74,6 +74,7 @@ def save_result(session: Session, project_id: int, result: RunResult) -> None:
             project_id=project_id, req_id=r.id, feature=r.feature, condition=r.condition, action=r.action,
             expected_result=r.expected_result, original_text=r.original_text,
             status=status_by_req.get(r.id, ""), shown_code=result.shown_code.get(r.id, []),
+            code_selection=result.code_selection.get(r.id, {}),
             extra={k: v for k, v in data.items() if k not in core},
         ))
     for c in result.checklist:
@@ -93,8 +94,10 @@ def save_result(session: Session, project_id: int, result: RunResult) -> None:
             steps=t.steps, input=t.input, expected=t.expected, note=t.note,
         ))
     for u in result.usage.records:
+        if u.from_cache:
+            continue   # 응답 재사용: 실제 API 호출이 아니므로 호출 기록에 남기지 않는다
         session.add(LLMCallRow(
-            project_id=project_id, stage=u.stage, model=u.model, input_tokens=u.input_tokens,
+            project_id=project_id, stage=u.stage, model=u.model, requirement_id=u.requirement_id, input_tokens=u.input_tokens,
             output_tokens=u.output_tokens, cache_read_tokens=u.cache_read_tokens,
             cache_write_tokens=u.cache_write_tokens, cost_usd=u.cost_usd,
         ))
@@ -110,6 +113,8 @@ def load_result(session: Session, project_id: int) -> RunResult:
             expected_result=row.expected_result, original_text=row.original_text, **(row.extra or {}),
         ))
         result.shown_code[row.req_id] = row.shown_code or []
+        if row.code_selection:
+            result.code_selection[row.req_id] = row.code_selection
     for row in session.scalars(select(ChecklistItemRow).where(ChecklistItemRow.project_id == project_id).order_by(ChecklistItemRow.id)):
         result.checklist.append(ChecklistItem(
             id=row.item_id, requirement_id=row.req_id, category=row.category, description=row.description, keywords=row.keywords or [],

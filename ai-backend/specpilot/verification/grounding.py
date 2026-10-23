@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from specpilot.code.chunker import CodeChunk
+from specpilot.code.chunk import CodeChunk
 from specpilot.schemas import Evidence, Status, Verification
 
 

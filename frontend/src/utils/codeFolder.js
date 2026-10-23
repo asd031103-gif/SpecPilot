@@ -1,15 +1,21 @@
 import { zip } from "fflate";
 
-// ai-backend/specpilot/config.py 의 CODE_EXTENSIONS / IGNORE_DIRS 와 맞춘다.
+// ai-backend/specpilot/config.py 의 CODE_EXTENSIONS / IGNORE_DIRS / IGNORE_FILES / IGNORE_SUFFIXES 와 맞춘다.
 // 서버도 압축을 푼 뒤 같은 기준으로 다시 거르므로, 여기서는 업로드 용량을 줄이는 역할이다.
 const CODE_EXTENSIONS = new Set([
   ".java", ".kt", ".py", ".js", ".jsx", ".ts", ".tsx", ".xml", ".sql", ".go", ".cs", ".jsp", ".html", ".vue",
   ".properties", ".yml", ".yaml", ".json",
+  ".css", ".scss",
 ]);
 const IGNORE_DIRS = new Set([
   ".git", ".svn", "node_modules", "target", "build", "dist", "out", "bin", ".gradle", ".mvn",
   ".venv", "venv", "__pycache__", ".idea", ".vscode", "coverage", ".next",
 ]);
+
+const IGNORE_FILES = new Set([
+  "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "composer.lock", "Gemfile.lock", "poetry.lock", "Cargo.lock",
+]);
+const IGNORE_SUFFIXES = [".min.js", ".min.css", ".map", ".d.ts"];
 
 const extensionOf = (name) => {
   const dot = name.lastIndexOf(".");
@@ -18,8 +24,10 @@ const extensionOf = (name) => {
 
 function isCodePath(path) {
   const parts = path.split("/");
+  const name = parts[parts.length - 1];
   if (parts.slice(0, -1).some((part) => IGNORE_DIRS.has(part))) return false;
-  return CODE_EXTENSIONS.has(extensionOf(parts[parts.length - 1]));
+  if (IGNORE_FILES.has(name) || IGNORE_SUFFIXES.some((suffix) => name.toLowerCase().endsWith(suffix))) return false;
+  return CODE_EXTENSIONS.has(extensionOf(name));
 }
 
 // [{ path: "my-app/src/App.jsx", file }] → 코드 파일만 남기고, 맨 위 폴더 이름은 떼어 낸다.

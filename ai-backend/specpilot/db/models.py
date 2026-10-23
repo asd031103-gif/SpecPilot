@@ -54,6 +54,7 @@ class RequirementRow(Base):
     original_text: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="")          # 집계 판정
     shown_code: Mapped[list] = mapped_column(JSON, default=list)         # 판정 때 보여준 코드 조각
+    code_selection: Mapped[dict] = mapped_column(JSON, default=dict)     # 고른 화면·컴포넌트와 이유 (codemap.navigator)
     extra: Mapped[dict] = mapped_column(JSON, default=dict)              # 1단계 확장 필드(업무규칙·예외·출처·불확실성 등)
 
     project: Mapped[Project] = relationship(back_populates="requirements")
@@ -113,6 +114,7 @@ class LLMCallRow(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
     stage: Mapped[str] = mapped_column(String(40))
     model: Mapped[str] = mapped_column(String(60))
+    requirement_id: Mapped[str] = mapped_column(String(50), default="")   # 요구사항별 호출이면 그 ID
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)

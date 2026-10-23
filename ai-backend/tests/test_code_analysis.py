@@ -1,88 +1,22 @@
 from __future__ import annotations
 
-from specpilot.code.chunker import CodeChunk, chunk_file, chunk_repo
-from specpilot.code.loader import CodeFile, load_repo
-from specpilot.code.retriever import ChunkIndex, build_query, select_chunks, tokenize
-from specpilot.schemas import Evidence, Status, Verification
+from specpilot.code.chunk import CodeChunk
+from specpilot.code.loader import load_repo
+from specpilot.schemas import ChecklistItem, Evidence, Requirement, Status, Verification
 from specpilot.verification.aggregate import aggregate_status
 from specpilot.verification.grounding import ground_evidence
 
 
-def test_python_chunks_have_header_and_functions(sample_paths):
-    _, code = sample_paths
-    files = load_repo(code)
-    assert [f.path for f in files] == ["auth_service.py"]
-    chunks = chunk_file(files[0])
-    symbols = [c.symbol for c in chunks]
-    assert symbols[0] == "(header)"          # 상수 MAX_LOGIN_FAILURES 가 여기 있다
-    assert "login" in symbols and "change_password" in symbols
-    # 조각이 파일을 빈틈없이 덮는다
-    covered = sorted((c.start_line, c.end_line) for c in chunks)
-    assert covered[0][0] == 1 and covered[-1][1] == files[0].line_count
-    for (s1, e1), (s2, e2) in zip(covered, covered[1:]):
-        assert s2 == e1 + 1
-
-
-def test_java_and_mapper_xml_chunking():
-    java = CodeFile(path="MemberService.java", language="java", lines="""
-package com.x;
-
-import java.util.List;
-
-public class MemberService {
-    private static final int MAX_FAIL = 5;
-
-    public LoginResult login(String id, String pw) throws AuthException {
-        if (pw == null) {
-            throw new AuthException("bad");
-        }
-        return new LoginResult(true);
-    }
-
-    private void lock(Account a) {
-        a.setLocked(true);
-    }
-}
-""".strip("\n").splitlines())
-    symbols = [c.symbol for c in chunk_file(java)]
-    assert symbols == ["(header)", "MemberService", "login", "lock"]
-
-    xml = CodeFile(path="MemberMapper.xml", language="xml", lines="""
-<mapper namespace="x">
-  <select id="findById" resultType="Member">
-    SELECT * FROM member WHERE id = #{id}
-  </select>
-  <update id="lockAccount">
-    UPDATE member SET locked = 1 WHERE id = #{id}
-  </update>
-</mapper>
-""".strip("\n").splitlines())
-    assert [c.symbol for c in chunk_file(xml)] == ["(header)", "findById", "lockAccount"]
-
-
-def test_tokenize_splits_identifiers():
-    toks = tokenize("MAX_LOGIN_FAILURES failCount 비밀번호 잠금")
-    assert "max_login_failures" in toks and "login" in toks and "failures" in toks
-    assert "failcount" in toks and "fail" in toks and "count" in toks
-    assert "비밀번호" in toks and "잠금" in toks
-
-
-def test_retriever_picks_relevant_chunk_and_header(sample_paths):
-    _, code = sample_paths
-    index = ChunkIndex.build(chunk_repo(load_repo(code)))
-    query = build_query(["비밀번호 변경 시 8자 이상인지 검증한다"], ["change_password", "password"])
-    chosen = select_chunks(index, query, token_budget=1500)
-    symbols = [c.symbol for c in chosen]
-    assert "change_password" in symbols
-    assert "(header)" in symbols          # 고른 파일의 상수 조각이 따라온다
-    assert chosen == sorted(chosen, key=lambda c: (c.file, c.start_line))
-
-
-def test_retriever_respects_budget(sample_paths):
-    _, code = sample_paths
-    index = ChunkIndex.build(chunk_repo(load_repo(code)))
-    query = build_query(["로그인"], ["login"])
-    assert select_chunks(index, query, token_budget=5) == []
+def _chunks() -> list[CodeChunk]:
+    return [
+        CodeChunk(file="src/main/java/x/MemberService.java", start_line=53, end_line=56, symbol="MemberService.validationSignupForm",
+                  text='    private void validationSignupForm(SignupForm form) {\n'
+                       '        if(memberRepository.existsByEmail(form.getEmail())) {\n'
+                       '            throw new IllegalArgumentException("이미 등록된 이메일입니다.");\n'
+                       '        }'),
+        CodeChunk(file="src/main/resources/templates/auth/signup.html", start_line=27, end_line=29, symbol="auth/signup",
+                  text='<label for="email">이메일</label>\n<input id="email" type="email">\n<p th:errors="*{email}"></p>'),
+    ]
 
 
 def test_grounding_drops_hallucinated_lines_and_downgrades():
@@ -115,57 +49,6 @@ def test_aggregate_rules():
     assert aggregate_status([]) == S.NEEDS_REVIEW
 
 
-def test_annotations_stay_with_their_declaration():
-    java = CodeFile(path="LoginController.java", language="java", lines="""
-package com.x;
-
-import org.springframework.web.bind.annotation.*;
-
-@RestController
-@RequestMapping("/auth")
-public class LoginController {
-
-    @PostMapping("/login")
-    public LoginResult login(@Valid @RequestBody LoginRequest req) {
-        return service.login(req);
-    }
-
-    @RequestMapping(
-        value = "/logout",
-        method = RequestMethod.POST
-    )
-    @PreAuthorize("isAuthenticated()")
-    public void logout() {
-        service.logout();
-    }
-}
-""".strip("\n").splitlines())
-    chunks = chunk_file(java)
-    by_symbol = {c.symbol: c for c in chunks}
-    assert by_symbol["(header)"].end_line == 4                       # import 까지만 header
-    assert by_symbol["LoginController"].start_line == 5              # @RestController 부터
-    assert "@RestController" in by_symbol["LoginController"].text
-    assert by_symbol["login"].text.startswith("    @PostMapping")     # 메서드 애노테이션 포함
-    assert by_symbol["logout"].text.lstrip().startswith("@RequestMapping(")  # 여러 줄 애노테이션 포함
-    assert "@PreAuthorize" in by_symbol["logout"].text
-    assert "@PostMapping" not in by_symbol["LoginController"].text   # 앞 조각 꼬리에 남지 않음
-
-
-def test_python_decorators_stay_with_function():
-    py = CodeFile(path="app.py", language="python", lines="""
-from flask import Flask
-app = Flask(__name__)
-
-@app.route("/login", methods=["POST"])
-def login():
-    return "ok"
-""".strip("\n").splitlines())
-    chunks = chunk_file(py)
-    login = next(c for c in chunks if c.symbol == "login")
-    assert login.text.startswith('@app.route("/login"')
-    assert chunks[0].symbol == "(header)" and chunks[0].end_line == 3   # 빈 줄까지 header
-
-
 def test_config_files_are_loaded(tmp_path):
     (tmp_path / "application.yml").write_text("spring:\n  servlet:\n    multipart:\n      max-file-size: 50MB\n", encoding="utf-8")
     (tmp_path / "Service.java").write_text("public class Service {}\n", encoding="utf-8")
@@ -174,6 +57,73 @@ def test_config_files_are_loaded(tmp_path):
     files = load_repo(tmp_path)
     assert [f.path for f in files] == ["Service.java", "application.yml"]
     assert files[1].language == "config"
-    index = ChunkIndex.build(chunk_repo(files))
-    chosen = select_chunks(index, build_query(["첨부파일은 50MB 이하만 업로드 가능"], ["max-file-size", "multipart"]), 2000)
-    assert chosen and chosen[0].file == "application.yml"
+
+
+def test_lock_files_are_ignored(tmp_path):
+    (tmp_path / "package-lock.json").write_text('{"lockfileVersion": 3}\n' * 50, encoding="utf-8")
+    (tmp_path / "app.min.js").write_text("x" * 100, encoding="utf-8")
+    (tmp_path / "app.js").write_text("function hi() {}\n", encoding="utf-8")
+    (tmp_path / "package.json").write_text('{"name": "x"}\n', encoding="utf-8")
+    assert [f.path for f in load_repo(tmp_path)] == ["app.js", "package.json"]
+
+
+def _verify_fixture():
+    req = Requirement(id="LOGIN-002-C", feature="이메일 중복 가입 검증", condition="c", action="a", expected_result="e",
+                      original_text="이미 등록한 이메일인 경우 '이미 가입된 이메일입니다.' 를 표시한다")
+    items = [
+        ChecklistItem(id=f"LOGIN-002-C-C{i}", requirement_id="LOGIN-002-C", category="LOGIC", description=f"항목 {i}", keywords=[])
+        for i in range(1, 6)
+    ]
+    return req, items, _chunks()
+
+
+def test_verify_items_batches_into_one_call(fake_llm):
+    from specpilot.verification.verifier import verify_items
+
+    req, items, chunks = _verify_fixture()
+    outcomes, usages = verify_items(items, req, chunks)
+    assert len(fake_llm.calls) == 1 and len(usages) == 1
+    assert usages[0].requirement_id == "LOGIN-002-C"                         # 요구사항별 사용량 기록
+    assert not fake_llm.calls[0]["cached"]                                   # 한 번뿐이면 캐시 안 함
+    assert [o.verification.checklist_item_id for o in outcomes] == [it.id for it in items]
+
+    fake_llm.calls.clear()
+    outcomes, usages = verify_items(items, req, chunks, batch_size=2)       # 5개 -> 2,2,1
+    assert len(fake_llm.calls) == 3 and len(outcomes) == 5
+    assert all(c["cached"] for c in fake_llm.calls)
+
+
+def test_verify_items_fills_missing_item_with_needs_review(fake_llm, monkeypatch):
+    from specpilot.verification.verifier import verify_items
+
+    req, items, chunks = _verify_fixture()
+    original = fake_llm._answer
+
+    def drop_last(schema, text):
+        data = original(schema, text)
+        data["verifications"] = data["verifications"][:-1] + [dict(data["verifications"][0], checklist_item_id="UNKNOWN")]
+        return data
+
+    monkeypatch.setattr(fake_llm, "_answer", drop_last)
+    outcomes, _ = verify_items(items, req, chunks)
+    assert [o.verification.checklist_item_id for o in outcomes] == [it.id for it in items]   # 모르는 ID 는 버린다
+    last = outcomes[-1].verification
+    assert last.status == Status.NEEDS_REVIEW and "판정이 없습니다" in last.reason
+
+
+def test_verify_without_code_is_needs_review_without_llm(fake_llm):
+    from specpilot.verification.verifier import verify_items
+
+    req, items, _ = _verify_fixture()
+    outcomes, usages = verify_items(items, req, [])
+    assert all(o.verification.status == Status.NEEDS_REVIEW for o in outcomes)
+    assert not fake_llm.calls and not usages                                 # 코드가 없으면 미구현으로 단정하지 않는다
+
+
+def test_code_block_puts_path_once_per_chunk():
+    from specpilot.code.formatting import format_chunks
+
+    chunks = _chunks()
+    text = format_chunks(chunks)
+    assert text.count(chunks[0].file) == 1                                   # 경로는 조각 제목에만
+    assert "\n53 | " in text and "\n27 | " in text

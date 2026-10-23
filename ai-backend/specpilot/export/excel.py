@@ -53,8 +53,10 @@ def build_workbook(result: RunResult) -> Workbook:
     rows2 = []
     for r in result.requirements:
         s = status_by_req.get(r.id)
-        rows2.append([r.id, r.feature, r.original_text, s.status.value if s else "", s.item_count if s else 0])
-    _write_sheet(ws2, ["REQ ID", "기능", "요구사항 원문", "판정", "확인 항목 수"], rows2, [10, 24, 60, 12, 12], status_col=3)
+        rows2.append([r.id, r.feature, r.original_text, s.status.value if s else "", s.item_count if s else 0,
+                      s.spec_review if s else ""])
+    _write_sheet(ws2, ["REQ ID", "기능", "요구사항 원문", "판정", "확인 항목 수", "기획서 확인 필요"], rows2,
+                 [10, 24, 60, 12, 12, 40], status_col=3)
 
     ws3 = wb.create_sheet("구현 체크리스트")
     by_item = {v.checklist_item_id: v for v in result.verifications}

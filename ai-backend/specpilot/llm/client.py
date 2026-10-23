@@ -11,15 +11,22 @@ Claude Sonnet 5 주의사항 (platform.claude.com/docs/en/models/sonnet-5/whats-
   JSON 파싱 전에 확인해서 사람이 이해할 수 있는 에러로 바꾸기 위해서다.
 - 프롬프트 캐싱: 블록에 cache_control={"type": "ephemeral"} 를 붙이면 그 블록까지의 접두사가 5분간 캐시된다.
   (최소 1,024 토큰 이상이어야 캐시됨. 같은 접두사를 다시 보내면 입력 단가의 10%만 낸다.)
+  StageConfig.cache_system 이면 system 프롬프트에도 붙인다. 캐시는 첫 응답이 나오기 시작해야 읽을 수 있으므로,
+  동시에 출발한 병렬 호출들은 서로의 캐시를 못 읽는다 -> 호출부가 첫 호출 하나를 먼저 보낸다 (runner._map_requirements).
+- 응답 재사용(StageConfig.reuse_results): 완전히 같은 요청이면 API 를 부르지 않는다 (llm/result_cache.py).
+- Batch(call_llm_batch): 같은 요청을 Message Batches API 로 보내 단가 50%. 결과가 늦게 오므로 CLI 전용.
 """
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 from specpilot.config import ANTHROPIC_API_KEY, STAGE_CONFIG, StageConfig
+from specpilot.llm import result_cache
 from specpilot.llm.prompts import load_prompt
 from specpilot.llm.usage import UsageRecord
 
@@ -35,6 +42,8 @@ class LLMError(RuntimeError):
 
 class LLMTruncatedError(LLMError):
     """출력이 max_tokens 에서 잘렸다. 입력을 더 잘게 나누거나 max_tokens 를 올려야 한다."""
+
+    usage: UsageRecord | None = None   # 잘린 호출도 과금되므로 호출부가 비용 집계에 넣을 수 있게 싣는다
 
 
 def _get_client():
@@ -66,6 +75,68 @@ def _build_blocks(blocks: list[str], cache_until_block: int) -> list[dict[str, A
     return content
 
 
+def _request_params(
+    stage: str,
+    blocks: list[str],
+    schema: type[BaseModel],
+    cfg: StageConfig,
+    cache_until_block: int,
+) -> dict[str, Any]:
+    """messages.create() 에 그대로 넘길 요청. 일반 호출·Batch·응답 재사용 캐시 키가 모두 이것을 쓴다."""
+    system_block: dict[str, Any] = {"type": "text", "text": load_prompt(stage)}
+    if cfg.cache_system:
+        system_block["cache_control"] = {"type": "ephemeral"}
+
+    output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": _output_schema(schema)}}
+    params: dict[str, Any] = {
+        "model": cfg.model,
+        "max_tokens": cfg.max_tokens,
+        "system": [system_block],
+        "messages": [{"role": "user", "content": _build_blocks(blocks, cache_until_block)}],
+        "output_config": output_config,
+    }
+    if cfg.thinking == "disabled":
+        params["thinking"] = {"type": "disabled"}
+    else:
+        output_config["effort"] = cfg.effort
+    return params
+
+
+def _response_text(stage: str, cfg: StageConfig, response: Any, usage: UsageRecord) -> str:
+    """잘림·거부를 사람이 읽을 수 있는 에러로 바꾸고, 응답의 text 블록을 이어 붙여 돌려준다."""
+    if response.stop_reason == "max_tokens":
+        err = LLMTruncatedError(
+            f"[{stage}] 출력이 max_tokens({cfg.max_tokens})에서 잘렸습니다 "
+            f"(출력 {usage.output_tokens} 토큰). 입력을 더 잘게 나누거나 config.STAGE_CONFIG 의 max_tokens 를 올리세요."
+        )
+        err.usage = usage
+        raise err
+    if response.stop_reason == "refusal":
+        raise LLMError(f"[{stage}] 모델이 응답을 거부했습니다.")
+    return "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text")
+
+
+def _from_result_cache(stage: str, cfg: StageConfig, schema: type[T], key: str | None) -> tuple[T, UsageRecord] | None:
+    if key is None:
+        return None
+    text = result_cache.load(key)
+    if text is None:
+        return None
+    try:
+        return schema.model_validate_json(text), UsageRecord(stage=stage, model=cfg.model, from_cache=True)
+    except (ValidationError, ValueError):
+        return None   # 스키마가 바뀌었으면 새로 부른다
+
+
+def _create(client: Any, stage: str, params: dict[str, Any]) -> Any:
+    import anthropic
+
+    try:
+        return client.messages.create(**params)
+    except anthropic.APIError as err:   # SDK 자동 재시도(429/5xx, 5회) 후에도 실패
+        raise LLMError(f"[{stage}] API 오류: {err}") from err
+
+
 def call_llm(
     stage: str,
     blocks: list[str],
@@ -91,46 +162,96 @@ def call_llm(
         LLMError: 거부되었거나 스키마 검증에 계속 실패.
     """
     cfg = config or STAGE_CONFIG[stage]
+    params = _request_params(stage, blocks, schema, cfg, cache_until_block)
+    key = result_cache.request_key(params) if cfg.reuse_results else None
+    cached = _from_result_cache(stage, cfg, schema, key)
+    if cached is not None:
+        return cached
+
     client = _get_client()
-    system_prompt = load_prompt(stage)
-
-    output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": _output_schema(schema)}}
-    kwargs: dict[str, Any] = {}
-    if cfg.thinking == "disabled":
-        kwargs["thinking"] = {"type": "disabled"}
-    else:
-        output_config["effort"] = cfg.effort
-
     last_error: Exception | None = None
     for attempt in range(retries + 1):
-        response = client.messages.create(
-            model=cfg.model,
-            max_tokens=cfg.max_tokens,
-            system=[{"type": "text", "text": system_prompt}],
-            messages=[{"role": "user", "content": _build_blocks(blocks, cache_until_block)}],
-            output_config=output_config,
-            **kwargs,
-        )
+        response = _create(client, stage, params)
         usage = _usage_from_response(stage, cfg.model, response)
-
-        if response.stop_reason == "max_tokens":
-            raise LLMTruncatedError(
-                f"[{stage}] 출력이 max_tokens({cfg.max_tokens})에서 잘렸습니다 "
-                f"(출력 {usage.output_tokens} 토큰). 입력을 더 잘게 나누거나 config.STAGE_CONFIG 의 max_tokens 를 올리세요."
-            )
-        if response.stop_reason == "refusal":
-            raise LLMError(f"[{stage}] 모델이 응답을 거부했습니다.")
-
-        text = "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text")
+        text = _response_text(stage, cfg, response, usage)
         try:
-            return schema.model_validate_json(text), usage
+            parsed = schema.model_validate_json(text)
         except (ValidationError, ValueError) as err:
             last_error = err
             log.warning("[%s] 응답 검증 실패 (시도 %d/%d): %s", stage, attempt + 1, retries + 1, str(err)[:200])
+            continue
+        if key is not None:
+            result_cache.save(key, stage, cfg.model, text)
+        return parsed, usage
     raise LLMError(f"[{stage}] 응답이 스키마와 맞지 않습니다: {str(last_error)[:300]}")
 
 
-def _usage_from_response(stage: str, model: str, response: Any) -> UsageRecord:
+def call_llm_batch(
+    stage: str,
+    requests: list[list[str]],
+    schema: type[T],
+    *,
+    config: StageConfig | None = None,
+    poll_seconds: float = 30.0,
+    on_wait: Callable[[int, int], None] | None = None,
+) -> list[tuple[T, UsageRecord]]:
+    """같은 단계의 호출 여러 개를 Message Batches API 로 한 번에 보낸다 (토큰 단가 50%).
+
+    결과는 보통 몇 분, 길면 최대 24시간 뒤에 온다. 그래서 사람이 화면에서 기다리는 API 경로가 아니라
+    CLI 실행(scripts/run_pipeline.py --batch)에서만 쓴다. 요청 내용은 call_llm 과 똑같아서 결과 품질도 같다.
+
+    - 응답 재사용 캐시에 있는 요청은 보내지 않는다.
+    - 배치 안에서 실패·만료되었거나 스키마 검증에 실패한 요청은 call_llm 으로 하나씩 다시 부른다.
+    - 잘림·거부는 call_llm 과 같은 에러를 올린다.
+    Returns: requests 와 같은 순서의 (검증된 응답, 사용량) 목록.
+    """
+    cfg = config or STAGE_CONFIG[stage]
+    results: list[tuple[T, UsageRecord] | None] = [None] * len(requests)
+    pending: dict[str, tuple[int, dict[str, Any], str | None]] = {}   # custom_id -> (순번, 요청, 캐시 키)
+    for i, blocks in enumerate(requests):
+        params = _request_params(stage, blocks, schema, cfg, 0)
+        key = result_cache.request_key(params) if cfg.reuse_results else None
+        results[i] = _from_result_cache(stage, cfg, schema, key)
+        if results[i] is None:
+            pending[f"{stage[:40]}-{i}"] = (i, params, key)
+
+    if pending:
+        client = _get_client()
+        batch = client.messages.batches.create(
+            requests=[{"custom_id": cid, "params": params} for cid, (_, params, _) in pending.items()]
+        )
+        log.info("[%s] 배치 %s 제출: 요청 %d개", stage, batch.id, len(pending))
+        while batch.processing_status != "ended":
+            if on_wait:
+                counts = batch.request_counts
+                on_wait(len(pending) - counts.processing, len(pending))
+            time.sleep(poll_seconds)
+            batch = client.messages.batches.retrieve(batch.id)
+
+        for item in client.messages.batches.results(batch.id):
+            entry = pending.get(item.custom_id)
+            if entry is None or item.result.type != "succeeded":
+                continue   # 실패·만료·취소는 아래에서 하나씩 다시 부른다
+            i, _, key = entry
+            message = item.result.message
+            usage = _usage_from_response(stage, cfg.model, message, batch=True)
+            text = _response_text(stage, cfg, message, usage)
+            try:
+                parsed = schema.model_validate_json(text)
+            except (ValidationError, ValueError) as err:
+                log.warning("[%s] 배치 응답 검증 실패, 일반 호출로 다시 시도: %s", stage, str(err)[:200])
+                continue
+            if key is not None:
+                result_cache.save(key, stage, cfg.model, text)
+            results[i] = (parsed, usage)
+
+    for i, blocks in enumerate(requests):
+        if results[i] is None:
+            results[i] = call_llm(stage, blocks, schema, config=cfg)
+    return results  # type: ignore[return-value]
+
+
+def _usage_from_response(stage: str, model: str, response: Any, *, batch: bool = False) -> UsageRecord:
     u = getattr(response, "usage", None)
     return UsageRecord(
         stage=stage,
@@ -139,4 +260,5 @@ def _usage_from_response(stage: str, model: str, response: Any) -> UsageRecord:
         output_tokens=getattr(u, "output_tokens", 0) or 0,
         cache_read_tokens=getattr(u, "cache_read_input_tokens", 0) or 0,
         cache_write_tokens=getattr(u, "cache_creation_input_tokens", 0) or 0,
+        batch=batch,
     )

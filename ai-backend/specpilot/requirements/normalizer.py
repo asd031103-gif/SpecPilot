@@ -155,6 +155,7 @@ def normalize_requirements(requirements: list[Requirement]) -> list[Requirement]
                     or (normalize_text(requirement.original_text) if requirement.original_language == "ko" else ""),
                     "source_document": normalize_text(requirement.source_document),
                     "source_location": normalize_text(requirement.source_location),
+                    "screen": normalize_text(requirement.screen),
                     "atomic_requirements": _normalize_atomic_requirements(requirement, req_id),
                     "uncertainty": _normalize_uncertainty(requirement.uncertainty),
                     "relations": _normalize_relations(requirement.relations, req_id),

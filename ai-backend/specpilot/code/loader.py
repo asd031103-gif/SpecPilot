@@ -8,13 +8,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from specpilot.config import CODE_EXTENSIONS, IGNORE_DIRS
+from specpilot.config import CODE_EXTENSIONS, IGNORE_DIRS, IGNORE_FILES, IGNORE_SUFFIXES
 
 LANGUAGE_BY_SUFFIX = {
     ".java": "java", ".kt": "kotlin", ".cs": "csharp", ".go": "go",
     ".py": "python",
     ".js": "javascript", ".jsx": "javascript", ".ts": "typescript", ".tsx": "typescript", ".vue": "javascript",
-    ".xml": "xml", ".sql": "sql", ".jsp": "jsp", ".html": "html",
+    ".xml": "xml", ".sql": "sql", ".jsp": "jsp", ".html": "html", ".css": "css", ".scss": "css",
     ".properties": "config", ".yml": "config", ".yaml": "config", ".json": "config",
 }
 
@@ -43,6 +43,8 @@ def load_repo(root: str | Path, scope_paths: list[str] | None = None) -> list[Co
     files: list[CodeFile] = []
     for path in root.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in CODE_EXTENSIONS:
+            continue
+        if path.name in IGNORE_FILES or path.name.lower().endswith(IGNORE_SUFFIXES):
             continue
         rel_parts = path.relative_to(root).parts
         if any(part in IGNORE_DIRS for part in rel_parts[:-1]):

@@ -209,9 +209,10 @@ def test_llm_facing_requirement_schema_stays_flat():
     draft = RequirementDraft(
         id="LOGIN-001-2", feature="이메일 검증", condition="입력 시", action="형식 검사", business_rules=["이메일 형식"],
         expected_result="오류 표시", exception_cases=["형식 오류 메시지"], requirement_type="UI", original_language="KO",
-        original_text="원문", translated_text="", source_location="slide 2", uncertainty_status="needs_review",
-        uncertainty_reason="문구 미정", clarification_questions=["메시지 확정?"],
+        original_text="원문", translated_text="", source_location="slide 2", screen=" 로그인 ",
+        uncertainty_status="needs_review", uncertainty_reason="문구 미정", clarification_questions=["메시지 확정?"],
     )
     req = draft_to_requirement(draft, "spec.pptx")
+    assert req.screen == "로그인"
     assert req.requirement_type.value == "ui" and req.original_language == "ko"
     assert req.uncertainty.status.value == "NEEDS_REVIEW" and req.source_document == "spec.pptx"

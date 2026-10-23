@@ -1,0 +1,382 @@
+{
+  "_설명": "ThinkTree Spring 샘플 블라인드 세트 정답 (2026-10-11 동결). 9/22 기준선 ID 20개. 라벨러 유빈(코드 확인 + 실행 확인)·상훈(AI 초안 검토·확정) 이 D 결과를 보지 않고 따로 라벨한 뒤 다른 문항만 규칙으로 합의했다(10/10~10/11). 동결 뒤에는 D 결과를 보고 고치지 않는다. 채점 기준은 기획서.",
+  "_선정": {
+    "n": 20,
+    "seed": 20261008,
+    "기준선": "113개 요구사항 / 212개 항목",
+    "seen_prefixes": [
+      "LOGIN-001-2",
+      "LOGIN-001-4",
+      "LOGIN-001-A",
+      "LOGIN-001-E",
+      "LOGIN-002-1",
+      "LOGIN-002-2",
+      "LOGIN-002-C",
+      "LOGIN-003-A",
+      "NOTICE-001-1",
+      "NOTICE-001-2-1",
+      "NOTICE-002-1",
+      "NOTICE-002-2-2",
+      "NOTICE-002-7-2",
+      "NOTICE-004-7",
+      "MYPAGE-001-11"
+    ],
+    "seen": 20,
+    "population": 93,
+    "방법": "요구사항 유형별 층화 무작위 (유형 비율을 모집단과 맞춤, 같은 유형 안에서는 새 화면 우선). 단위 = 부모 ID + 자식 ID"
+  },
+  "_라벨_원칙": "정답 라벨은 동결된 체크리스트 항목들의 판정을 합쳐서 도달할 수 있는 값이어야 한다. 항목이 묻지 않는 것(예: LOGIN-001-2 의 '로그인 자체는 된다')으로 라벨을 정하면 판정 단계가 아니라 체크리스트 단계를 채점하게 된다. '의도적 미개발' 은 라벨이 아니라 _비고 에 적는다. [10/11 합의 추가] 기획서와 코드 문구가 다르면 불일치로 확정한다. 의미가 같다는 의견은 _비고에만 적는다. 체크리스트 조건에 쓰인 버튼명은 대상 버튼을 가리키는 표기로 보고 판정 근거에서 제외한다(차이는 _비고에 기록). 사용자가 읽는 오류·안내 메시지는 문구 자체를 판정한다.",
+  "_판정_기준": [
+    "1. 기획서가 명시한 문구·값·조건이 코드와 다르면 불일치 (조사·어미 차이 포함. 다른 규칙보다 우선)",
+    "2. 기획서가 '~하지 않는다 / ~할 수 없다' 고 명시한 동작을 코드가 하면 불일치 — 그 조건을 검사하는 코드가 없어서 생긴 결과라도. 단 권한·조건 가드가 의도를 만족하면 구현",
+    "3. 에러 메시지는 문자열 + 화면 표시 경로 둘 다 본다. 문자열 다르면 불일치, 같은데 표시 경로가 없으면 부분구현",
+    "4. 요구의 일부만 구현(서버 검증만 있고 포커스아웃 화면 검증 없음 등)이면 부분구현",
+    "5. 관련 코드 자체가 없거나 진입점(버튼·링크)만 있고 기능 코드·설정이 없으면 미구현 후보",
+    "6. 위치·정렬·색상 같은 시각 배치는 판정 제외",
+    "7. 요구된 결과 동작의 일부가 기획서와 다른 화면·경로로 구현돼 있으면 부분구현이다(예: 확인 팝업 없이 바로 실행, 다른 화면의 버튼에서 실행). 단, 팝업·버튼 자체를 묻는 항목에는 적용하지 않고 기준 5를 따른다. (10/11 합의로 추가 — 블라인드 라벨링 뒤에 생긴 규칙. D 의 프롬프트(verify_v4)에는 없다)"
+  ],
+  "_일치도": "라벨러 원본 두 세트: 완전 일치 15/20, 상훈의 '확인필요' 표시를 무시하면 18/20, 실제 다른 것 2 (NOTICE-003-B, NOTICE-004-8). 합의 뒤 20/20",
+  "LOGIN-001-3-1": "구현",
+  "LOGIN-002-D": "구현",
+  "LOGIN-003-2": "미구현 후보",
+  "LOGIN-003-B": "구현",
+  "LOGIN-004-1-2": "불일치",
+  "LOGIN-004-3": "불일치",
+  "LOGIN-004-A": "구현",
+  "NOTICE-001-A": "부분구현",
+  "NOTICE-002-3-1": "불일치",
+  "NOTICE-002-3-2": "불일치",
+  "NOTICE-002-5": "불일치",
+  "NOTICE-003-0": "미구현 후보",
+  "NOTICE-003-B": "부분구현",
+  "NOTICE-004-4": "불일치",
+  "NOTICE-004-8": "구현",
+  "NOTICE-004-E": "미구현 후보",
+  "NOTICE-005-B": "부분구현",
+  "NOTICE-006-E": "구현",
+  "MYPAGE-001-10": "구현",
+  "MYPAGE-002-B": "불일치",
+  "_합의": {
+    "LOGIN-004-1-2": "불일치. 메시지 의미가 같다는 의견은 _비고",
+    "LOGIN-004-3": "불일치. 근거는 활성화 조건(두 칸이 비어 있는지만 검사, 길이·조합규칙·일치 여부 미반영). 버튼명 띄어쓰기는 _비고",
+    "MYPAGE-002-B": "불일치. 메시지 의미가 같다는 의견은 _비고. 성공 팝업 없음은 별개 결함",
+    "NOTICE-003-B": "부분구현 (취소 팝업은 없지만 취소 링크로 목록 이동은 됨, 기준 7). 상훈 미구현 후보 → 합의로 변경",
+    "NOTICE-005-B": "부분구현 (수정 화면 → 팝업 → 네 경로는 없고, 상세 화면에서 확인 없이 삭제됨, 기준 7)",
+    "NOTICE-003-0": "미구현 후보 유지 (팝업 자체를 묻는 항목 → 기준 5)",
+    "NOTICE-004-E": "미구현 후보 유지 (팝업 자체를 묻는 항목 → 기준 5)",
+    "NOTICE-004-8": "구현 (YYYY/MM/DD 는 날짜 선택 표기로 해석, 화면 표시 형식은 이 항목이 묻지 않음). 유빈 확인필요 → 합의로 변경, 유빈 동의",
+    "NOTICE-002-3-1": "불일치 유지 (화면 표시 형식 자체를 묻는 항목)",
+    "NOTICE-006-E": "구현 유지 ('수정' vs '수정하기' 는 버튼명 표기 → 판정 제외)"
+  },
+  "_근거_라벨러별": {
+    "LOGIN-001-3-1": {
+      "상훈": {
+        "라벨": "구현",
+        "근거": "C1: login.html 비밀번호 input type=\"password\"로 기본 가림 / C2: 입력란 안 .password-toggle 버튼, 초기 아이콘 hide_eye(감은 눈). ● 문자는 브라우저 기본 마스킹으로 충족한다고 봄"
+      },
+      "유빈": {
+        "라벨": "구현",
+        "근거": "[코드 확인] C1: login.html의 비밀번호 입력이 기본 type=\"password\"이며, auth.js에 초기 평문 전환 처리 없음. C2: hide_eye.png와 password-toggle 버튼 존재. style.css의 password-field 상대 위치 및 password-toggle 위치 지정으로 입력창 안 아이콘 배치 확인됨. [직접 화면 검토] 로그인 화면에서 비밀번호 입력창 안의 감은 눈 아이콘을 확인함(비밀번호 입력 전 화면). 화면 검토는 아이콘 표시 근거이며, 입력값 마스킹은 코드 근거임."
+      }
+    },
+    "LOGIN-002-D": {
+      "상훈": {
+        "라벨": "구현",
+        "근거": "signup.html `<a href=\"/login\">로그인</a>` → AuthController.login → auth/login"
+      },
+      "유빈": {
+        "라벨": "구현",
+        "근거": "[코드 확인] C1: signup.html의 로그인 링크 href=\"/login\" 확인됨. AuthController.login()의 GET /login이 auth/login 템플릿을 반환하므로 로그인 화면 이동 경로 확인됨."
+      }
+    },
+    "LOGIN-003-2": {
+      "상훈": {
+        "라벨": "미구현 후보",
+        "근거": "LOGIN-003 화면(password-forgot.html)에는 이메일·이름 입력란만 있고 비밀번호 입력란과 저장 코드가 없음(기준 5). 추출이 이상한 항목이지만 지침대로 항목이 묻는 그대로 판정"
+      },
+      "유빈": {
+        "라벨": "미구현 후보",
+        "근거": "[코드 확인] C1의 기존 비밀번호 입력·저장을 원문 그대로 평가함. password-forgot.html은 이메일·이름만 입력받고 auth.js 및 AuthController.checkPasswordResetTarget()도 해당 두 값으로 회원 존재 여부를 조회함. 해당 화면의 기존 비밀번호 입력 필드·전달·저장 경로 없음. 규칙 5 적용함."
+      }
+    },
+    "LOGIN-003-B": {
+      "상훈": {
+        "라벨": "구현",
+        "근거": "password-forgot.html `<a href=\"/login\">로그인으로 돌아가기</a>` → AuthController.login"
+      },
+      "유빈": {
+        "라벨": "구현",
+        "근거": "[코드 확인] C1: password-forgot.html의 로그인으로 돌아가기 링크 href=\"/login\" 확인됨. AuthController.login()이 auth/login 템플릿을 반환하므로 로그인 화면 전환 경로 확인됨."
+      }
+    },
+    "LOGIN-004-1-2": {
+      "상훈": {
+        "라벨": "불일치 (확인필요)",
+        "근거": "C2 메시지 문구 다름(기준 1): 기획서 '비밀번호는 문자+숫자+특수문자로 구성되어야 합니다.' / 코드 MemberService.resetPassword '비밀번호는 영문, 숫자, 특수문자를 포함해 8자 이상이어야 합니다.' **[확인필요 사유]** 두 문구 모두 '문자(영문)·숫자·특수문자 조합'을 요구해 사용자에게 전달되는 의미가 같음. 코드 문구에는 길이 조건 '8자 이상'이 함께 들어 있음. 정확한 문구 일치가 필수인지 기획자 확인 필요. 출력 경로(errorMessage → password-reset.html)는 있음. C1 포커스아웃 검증 없음(auth.js에 blur/focusout 없음, 서버 제출 시에만 검사)"
+      },
+      "유빈": {
+        "라벨": "불일치",
+        "근거": "[코드 확인] C1: auth.js에 신규 비밀번호 포커스아웃 조합검사 없음. MemberService.resetPassword()에서 PasswordValidator.isValid(form.getPassword())로 서버 조합검사 수행함. C2: 요구 문구는 “비밀번호는 문자+숫자+특수문자로 구성되어야 합니다”이며, 실제 서비스 문구는 “비밀번호는 영문, 숫자, 특수문자를 포함해 8자 이상이어야 합니다.”로 다름. 서비스 예외는 AuthController.passwordReset()에서 errorMessage로 전달되고 password-reset.html의 th:text로 출력되는 경로 존재함. 문구 차이에 규칙 1·3을 우선 적용함."
+      }
+    },
+    "LOGIN-004-3": {
+      "상훈": {
+        "라벨": "불일치 (확인필요)",
+        "근거": "버튼명 띄어쓰기 다름(기준 1): 기획서 '비밀번호 재설정하기' / 코드 password-reset.html '비밀번호 재설정 하기'. **[확인필요 사유]** 띄어쓰기 한 칸 차이뿐이라 의미·기능 차이가 없음. 띄어쓰기까지 결함으로 볼지 기획자 확인 필요. 활성화 조건도 두 입력란이 비어 있지 않은지만 확인(auth.js updatePasswordResetButton), 조합규칙 만족 여부는 미검사"
+      },
+      "유빈": {
+        "라벨": "불일치",
+        "근거": "[코드 확인] C1: updatePasswordResetButton()은 passwordInput.value.trim()과 passwordConfirmInput.value.trim()이 모두 비어 있지 않은지만 검사함. 두 칸에 abcdefgh가 입력된 경우 조합규칙에 맞지 않더라도 버튼 활성화식 통과함. 버튼 활성화식에 조합 유효성·두 값 일치 여부 검사는 없음. “모두 만족하는 경우에만”에 같은 화면의 비밀번호 조합조건 충족이 포함된다고 해석하여 규칙 1의 조건 불일치로 판단함. 제출 후 서버 검증은 버튼 활성화 조건을 대신 충족하는 근거가 아님."
+      }
+    },
+    "LOGIN-004-A": {
+      "상훈": {
+        "라벨": "구현",
+        "근거": "auth.js .password-toggle: 클릭마다 type password↔text, 아이콘 hide_eye(감은 눈)↔show_eye(뜬 눈) 반전. 가림=감은 눈, 표시=뜬 눈"
+      },
+      "유빈": {
+        "라벨": "구현",
+        "근거": "[코드 확인] C1·C2: password-reset.html의 두 입력칸에 password-toggle 버튼 존재하고 auth.js 로드됨. 버튼 클릭마다 해당 입력의 type을 password와 text 사이에서 전환하며, hide_eye.png와 show_eye.png 및 aria-label도 함께 변경함. 실제 이미지 파일의 감은 눈·뜬 눈 모양 확인됨."
+      }
+    },
+    "NOTICE-001-A": {
+      "상훈": {
+        "라벨": "부분구현",
+        "근거": "C1 알림창 없음(layout.html 로그아웃 버튼이 POST /logout으로 바로 전송, confirm 없음) / C2 세션 종료·로그인 이동은 동작(SecurityConfig logout: invalidateHttpSession, logoutSuccessUrl=/login) / C3 없음"
+      },
+      "유빈": {
+        "라벨": "부분구현",
+        "근거": "[코드 확인] C1의 로그아웃 확인창과 C3의 아니오 선택 분기 없음. layout.html의 로그아웃 버튼은 POST /logout 폼으로 바로 제출되는 구조임. C2 중 세션 종료·로그인 이동은 SecurityConfig의 invalidateHttpSession(true), deleteCookies(\"JSESSIONID\"), logoutSuccessUrl(\"/login\") 설정으로 확인됨. 예 선택과의 연결은 없음. 동결 항목에 포함된 세션 종료·이동 부분만 인정하여 규칙 4 적용함. C2 전체 구현을 인정한 것은 아님."
+      }
+    },
+    "NOTICE-002-3-1": {
+      "상훈": {
+        "라벨": "불일치",
+        "근거": "C1 브라우저 기본 date picker 표시(form.html endDate onfocus→type=date) / C2 YYYY/MM/DD로 표시하는 코드 없음. 브라우저 로케일 형식(예: 2026. 10. 09.)으로 표시되어 기획서 형식과 다름(기준 1)"
+      },
+      "유빈": {
+        "라벨": "불일치",
+        "근거": "[실행 확인·유빈] 공지사항 신규 등록 화면에서 날짜 선택 후 게시 종료일 입력창에 2026-10-20이 표시됨. C2가 명시한 YYYY/MM/DD 표시와 달라 규칙 1 적용함. [코드 확인] form.html의 endDate는 포커스 시 type=\"date\"로 변경되며, notice-form.js에 슬래시 표시 변환 없음. DTO의 날짜 형식만으로 화면 표시를 단정한 것은 아님."
+      }
+    },
+    "NOTICE-002-3-2": {
+      "상훈": {
+        "라벨": "불일치",
+        "근거": "C1 비교 로직 있음(NoticeForm.isValidateRange) / C2 문구 다름: 기획서 '종료일이 게시일보다 빠를 수 없습니다.' / 코드 NoticeService.createNotice '게시 종료일은 게시 시작일보다 빠를 수 없습니다.' 게다가 등록 화면(form.html)에 errorMessage 출력 경로 없음"
+      },
+      "유빈": {
+        "라벨": "불일치",
+        "근거": "[코드 확인] C1: NoticeForm.isValidateRange()에서 endDate.isBefore(startDate)를 사용한 날짜 비교 확인됨. C2: 요구 문구는 “종료일이 게시일보다 빠를 수 없습니다”이며, createNotice()의 문구는 “게시 종료일은 게시 시작일보다 빠를 수 없습니다.”로 다름. NoticeController.create()가 예외를 잡아 errorMessage를 넣고 notice/form으로 반환하지만, 해당 템플릿 및 연결 JS에 이 메시지의 출력 경로 없음. 규칙 1·3의 문구 불일치를 우선 적용함."
+      }
+    },
+    "NOTICE-002-5": {
+      "상훈": {
+        "라벨": "불일치",
+        "근거": "토글·저장은 동작(NoticeService.createNotice setPinned). 하지만 style.css .switch-ui에서 checked(고정함)일 때 노브가 왼쪽(left:0), 해제일 때 오른쪽이라 기획서 정의(왼쪽=고정 안함, 오른쪽=고정함)와 반대"
+      },
+      "유빈": {
+        "라벨": "불일치",
+        "근거": "[코드 확인] C1: 움직이는 검은 노브 .switch-ui::after가 미체크(false)일 때 left:22px로 오른쪽, 체크(true)일 때 left:0으로 왼쪽임. 요구한 왼쪽=고정 안함·오른쪽=고정함과 반대임. C2 관련: createNotice()가 form.isPinned()를 엔티티에 넣어 폼 제출 시 저장함. NoticeForm.from() 및 notice/edit.html의 th:field를 통한 저장값 재표시 경로 존재함. 토글 클릭 즉시 저장 처리 없음. C1의 명시된 위치·상태 대응 차이로 규칙 1 적용함."
+      }
+    },
+    "NOTICE-003-0": {
+      "상훈": {
+        "라벨": "미구현 후보",
+        "근거": "form.html 취소가 `<a href=\"/notices\">` 링크라 바로 이동. 작성 내용 확인·취소 팝업 코드 없음(기준 5)"
+      },
+      "유빈": {
+        "라벨": "미구현 후보",
+        "근거": "[코드 확인] C1: notice/form.html의 취소는 /notices 링크이며, notice-form.js에 작성 내용 유무 검사나 취소 확인 팝업 표시 처리 없음. 연결된 sidebar.js에도 해당 처리 없음. 관련 템플릿·JS에서 confirm 호출, 모달·dialog 및 이탈 확인 처리 검색 결과 없음. 이 항목이 묻는 팝업 표시 기능 자체가 없어 규칙 5 적용함."
+      }
+    },
+    "NOTICE-003-B": {
+      "상훈": {
+        "라벨": "미구현 후보",
+        "근거": "취소 팝업 자체가 없어 '네' 버튼 없음(기준 5). 취소 링크가 목록으로 바로 이동할 뿐"
+      },
+      "유빈": {
+        "라벨": "부분구현",
+        "근거": "[코드 확인] C1의 취소 팝업 및 B(네) 버튼·연결 없음. 일반 취소 링크는 저장 요청 없이 href=\"/notices\"로 이동하며, NoticeController.list()가 notice/list를 반환함. 신규 작성 화면을 저장 없이 떠나 목록으로 이동하는 부분을 요구 동작의 일부로 인정하여 규칙 4 적용함. 팝업 B를 통한 전체 경로가 구현된 것은 아님."
+      }
+    },
+    "NOTICE-004-4": {
+      "상훈": {
+        "라벨": "불일치",
+        "근거": "토글·저장은 동작(NoticeService.updateNotice). 하지만 checked(게시함)일 때 노브가 왼쪽이라 기획서 정의(왼쪽=게시 안함, 오른쪽=게시함)와 반대"
+      },
+      "유빈": {
+        "라벨": "불일치",
+        "근거": "[코드 확인] C1: notice/edit.html의 published 체크박스가 label로 감싸져 있고 체크 상태에 따라 노브 위치가 전환되는 CSS 구조 존재함. C2: 검은 노브 .switch-ui::after는 published=false일 때 오른쪽, true일 때 왼쪽으로 요구한 왼쪽=게시 안함·오른쪽=게시함과 반대임. 규칙 1 적용함."
+      }
+    },
+    "NOTICE-004-8": {
+      "상훈": {
+        "라벨": "구현",
+        "근거": "notice-form.js updateSaveButton: 제목·시작일·종료일·내용 4개 모두 비어 있지 않을 때만 활성화. 날짜는 type=date라 완전히 선택해야 값이 생김. edit.html이 이 JS를 로드"
+      },
+      "유빈": {
+        "라벨": "확인필요",
+        "근거": "[코드 확인] C1: notice/edit.html은 notice-form.js를 로드함. updateSaveButton()은 제목·게시 시작일·게시 종료일·게시 내용의 trim() 결과가 모두 비어 있지 않을 때 활성화함. 초기 실행과 input/change 이벤트 연결 확인됨. [실행 확인·유빈] 수정 화면에서 네 필드가 모두 채워지면 저장 활성화됨. 제목·게시 내용·시작일·종료일을 각각 지우면 비활성화되고 다시 채우면 활성화됨. 제목·게시 내용은 한 글자 “가” 입력 시 재활성화 확인됨. 수정 화면 날짜 표시는 시작일 2026-10-02, 종료일 2026-11-08로 보고됨. YYYY/MM/DD가 화면 표시 형식까지 요구하는지 해석이 남아 미확정 상태임."
+      }
+    },
+    "NOTICE-004-E": {
+      "상훈": {
+        "라벨": "미구현 후보",
+        "근거": "수정 화면 edit.html 버튼 영역에 취소·저장만 있고 삭제하기 버튼 없음. '해당 게시물을 삭제하시겠습니까?' 문구·확인 팝업 코드 없음(기준 5). 삭제는 상세 화면(detail.html)에서 확인 없이 실행됨"
+      },
+      "유빈": {
+        "라벨": "미구현 후보",
+        "근거": "[코드 확인] C1: notice/edit.html의 동작 영역에는 취소·저장만 있으며 게시물 삭제 버튼과 삭제 확인 팝업 코드 없음. 첨부파일 삭제 x 버튼은 다른 기능임. notice/detail.html의 게시물 삭제 폼도 확인 처리 없이 POST되는 구조임. 이 화면이 로드하는 sidebar.js는 사이드바 접기 기능만 있고 삭제 폼을 제어하지 않음. 규칙 5 적용함."
+      }
+    },
+    "NOTICE-005-B": {
+      "상훈": {
+        "라벨": "부분구현",
+        "근거": "C1 삭제 로직 있음: NoticeController.delete → NoticeService.deleteNotice(첨부 삭제 + repository.delete) / C2 목록 이동 있음: redirect:/notices. **[부분구현 사유]** 기획서는 수정 화면(NOTICE-004) 삭제하기 → 삭제 팝업(NOTICE-005) → 네(B) 클릭 시 삭제를 요구하나, 코드에는 수정 화면 삭제 버튼과 팝업이 없어 조건인 'B 버튼(네) 클릭'이 일어날 수 없음. 삭제와 목록 이동은 상세 화면(detail.html) 삭제 버튼에서 확인 없이 바로 실행되는 다른 경로로만 구현됨(기준 4: 요구의 일부만 구현). 원문 '신규등록 화면에서 등록한 내용을 삭제'는 NOTICE-003 문장을 복사한 오기로 보고 '해당 공지사항 삭제'로 해석함"
+      },
+      "유빈": {
+        "라벨": "부분구현",
+        "근거": "[코드 확인] C1: 팝업 B(네)는 없으나 상세 화면의 삭제 폼과 NoticeController.delete()가 NoticeService.deleteNotice(id)로 연결됨. 서비스의 noticeRepository.delete(notice)로 엔티티 삭제 코드 확인됨. C2: 삭제 서비스 호출 후 redirect:/notices를 반환하는 목록 이동 경로 확인됨. 팝업 B 연결은 누락됐지만 삭제 동작과 C2가 존재하므로 규칙 4 적용함."
+      }
+    },
+    "NOTICE-006-E": {
+      "상훈": {
+        "라벨": "구현",
+        "근거": "detail.html 수정 링크(관리자만) → /notices/{id}/edit → NoticeController.editForm → notice/edit. 버튼 문구는 '수정'(기획서 원문에는 버튼명 명시 없음)"
+      },
+      "유빈": {
+        "라벨": "구현",
+        "근거": "[코드 확인] C1: detail.html의 수정 링크가 /notices/{id}/edit에 해당 notice.id를 전달함. NoticeController.editForm()이 noticeId 및 noticeService.findNoticeForm(id)의 데이터를 넣어 notice/edit를 반환함."
+      }
+    },
+    "MYPAGE-001-10": {
+      "상훈": {
+        "라벨": "구현",
+        "근거": "mypage/index.html currentPassword input type=\"password\"로 브라우저 기본 마스킹"
+      },
+      "유빈": {
+        "라벨": "구현",
+        "근거": "[코드 확인] C1: MyPageController.myPage()가 실제 반환하는 mypage/index.html의 currentPassword 입력이 type=\"password\"임. 연결된 sidebar.js에 해당 입력을 평문으로 바꾸는 처리 없음. GET /mypage/password는 redirect:/mypage이며, 별도 password.html 파일의 존재만으로 판단한 것은 아님."
+      }
+    },
+    "MYPAGE-002-B": {
+      "상훈": {
+        "라벨": "불일치 (확인필요)",
+        "근거": "C1 분기 있음(MemberService.changePassword passwordEncoder.matches) / C2 성공 팝업·메시지 없음(redirect:/mypage만) / C3 문구 다름: 기획서 '현재 입력한 비밀번호가 다릅니다. 다시 확인해주세요.' / 코드 '현재 비밀번호가 일치하지 않습니다.' **[확인필요 사유]** 두 문구 모두 '현재 비밀번호가 DB와 다르다'는 같은 의미를 전달함. 코드 문구에 '다시 확인해주세요' 안내만 빠져 있음. 정확한 문구 일치가 필수인지 기획자 확인 필요. (성공 팝업 미구현은 확인필요와 별개로 결함) 실패 메시지는 팝업이 아닌 인라인 alert(index.html errorMessage)"
+      },
+      "유빈": {
+        "라벨": "불일치",
+        "근거": "[코드 확인] C1: MemberService.changePassword()에 passwordEncoder.matches(입력값, 저장값)를 통한 비교·분기 존재함. C2: 성공 경로는 redirect:/mypage이며 요구한 성공 팝업 코드 없음. C3: 요구 문구는 “현재 입력한 비밀번호가 다릅니다. 다시 확인해주세요.”이며 실제 서비스 문구는 “현재 비밀번호가 일치하지 않습니다.”로 다름. 컨트롤러가 errorMessage로 전달하고 mypage/index.html의 일반 오류 영역에서 출력함. 규칙 1·3 우선 적용함."
+      }
+    }
+  },
+  "_근거_파일": {
+    "LOGIN-001-3-1": [
+      "login.html",
+      "auth.js"
+    ],
+    "LOGIN-002-D": [
+      "signup.html",
+      "AuthController.java:login"
+    ],
+    "LOGIN-003-2": [
+      "password-forgot.html",
+      "AuthController.java:checkPasswordResetTarget",
+      "AuthController.java:passwordResetForm"
+    ],
+    "LOGIN-003-B": [
+      "password-forgot.html",
+      "AuthController.java:login"
+    ],
+    "LOGIN-004-1-2": [
+      "MemberService.java:resetPassword",
+      "password-reset.html",
+      "auth.js"
+    ],
+    "LOGIN-004-3": [
+      "auth.js:updatePasswordResetButton",
+      "password-reset.html"
+    ],
+    "LOGIN-004-A": [
+      "password-reset.html",
+      "auth.js"
+    ],
+    "NOTICE-001-A": [
+      "layout.html",
+      "SecurityConfig.java:securityFilterChain"
+    ],
+    "NOTICE-002-3-1": [
+      "form.html",
+      "notice-form.js"
+    ],
+    "NOTICE-002-3-2": [
+      "NoticeForm.java:isValidateRange",
+      "NoticeService.java:createNotice",
+      "form.html"
+    ],
+    "NOTICE-002-5": [
+      "form.html",
+      "style.css",
+      "NoticeService.java:createNotice"
+    ],
+    "NOTICE-003-0": [
+      "form.html",
+      "notice-form.js"
+    ],
+    "NOTICE-003-B": [
+      "form.html",
+      "notice-form.js",
+      "NoticeController.java:list"
+    ],
+    "NOTICE-004-4": [
+      "edit.html",
+      "style.css"
+    ],
+    "NOTICE-004-8": [
+      "edit.html",
+      "notice-form.js:updateSaveButton"
+    ],
+    "NOTICE-004-E": [
+      "edit.html",
+      "notice-form.js"
+    ],
+    "NOTICE-005-B": [
+      "detail.html",
+      "NoticeController.java:delete",
+      "NoticeService.java:deleteNotice"
+    ],
+    "NOTICE-006-E": [
+      "detail.html",
+      "NoticeController.java:editForm"
+    ],
+    "MYPAGE-001-10": [
+      "index.html",
+      "MyPageController.java:myPage"
+    ],
+    "MYPAGE-002-B": [
+      "MemberService.java:changePassword",
+      "MyPageController.java:changePassword",
+      "index.html"
+    ]
+  },
+  "_비고": {
+    "LOGIN-001-3-1": "style.css 는 근거 파일에서 제외 — '입력란 안' 아이콘 위치는 기준 6(시각 배치)",
+    "LOGIN-004-1-2": "문구 '비밀번호는 문자+숫자+특수문자로 구성되어야 합니다.' vs 코드 '비밀번호는 영문, 숫자, 특수문자를 포함해 8자 이상이어야 합니다.' — 의미는 같다는 의견(상훈). 라벨에는 반영하지 않음(기준 1)",
+    "LOGIN-004-3": "버튼명 '비밀번호 재설정하기' vs 코드 '비밀번호 재설정 하기' 띄어쓰기 차이 — 버튼명 표기라 판정 제외",
+    "MYPAGE-002-B": "실패 문구 '현재 입력한 비밀번호가 다릅니다. 다시 확인해주세요.' vs 코드 '현재 비밀번호가 일치하지 않습니다.' — 의미는 같다는 의견(상훈). 실패 메시지는 팝업이 아닌 index.html 인라인 영역에 표시",
+    "NOTICE-006-E": "버튼 문구 '수정' vs 기획 '수정하기' — 버튼명 표기라 판정 제외",
+    "NOTICE-004-8": "수정 화면의 날짜 실제 표시는 하이픈 형식(2026-10-02) — 이 항목이 묻지 않아 라벨에 반영하지 않음 (유빈 실행 확인)",
+    "NOTICE-002-3-1": "유빈 실행 확인: 날짜 선택 후 입력창에 2026-10-20 표시(브라우저 기본). 정적 코드 읽기만으로는 추론해야 하는 항목",
+    "NOTICE-002-5": "토글 노브 좌우 방향 근거가 style.css(.switch-ui::after). CSS 는 코드 색인 대상(CODE_EXTENSIONS)이 아니라 검색이 가져올 수 없다 → _근거_파일 의 style.css 는 항상 누락으로 집계됨(블라인드 스팟 기록용으로 의도적으로 남김)",
+    "NOTICE-004-4": "NOTICE-002-5 와 같음(style.css)",
+    "NOTICE-005-B": "원문 '신규등록 화면에서 등록한 내용을 삭제' 는 삭제 팝업 맥락에 따라 '해당 공지사항 삭제' 로 해석",
+    "_매칭_한계": [
+      "edit.html(NOTICE-004-4/8/E): notice/edit.html 과 mypage/edit.html 두 개. 파일명만 비교하므로 mypage/edit.html 조각도 적중으로 집계될 수 있음",
+      "MyPageController.java:changePassword(MYPAGE-002-B): 시그니처가 여러 줄이라 chunker 가 별도 조각으로 나누지 않고 passwordForm 조각(49~75행)에 포함 → 이 이름으로는 매칭되지 않음",
+      "AuthController.java:checkPasswordResetTarget(LOGIN-003-2): 같은 이름 메서드 2개(POST /password/forgot/check, GET /api/password-reset/check). 어느 쪽이든 적중으로 집계",
+      "score_run·eval_retrieval 을 경로 기준 매칭으로 고칠지는 미정. 고치면 19개 세트와 계산 방식이 달라지므로 accuracy_log 에 기록할 것"
+    ],
+    "_라벨러": "상훈 라벨은 코드 탐색·초안 작성에 AI(Claude)를 쓰고 상훈이 검토해 확정(20개 중 16개가 초안과 동일, 17번 변경, 5·6·20번 확인필요 표시 추가). D 와 같은 계열 모델이므로 상훈-D 일치는 공유 편향 가능성이 있다. 유빈 라벨은 코드 확인 + 실행 확인(사람). 두 사람 모두 D 결과·로그를 보지 않았다. 진환은 D 로그를 본 뒤라 라벨에 관여하지 않고 규칙 결정만 승인했다"
+  },
+  "_미확정": {}
+}

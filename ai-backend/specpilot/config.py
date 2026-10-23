@@ -28,6 +28,8 @@ DATABASE_URL = os.getenv("DATABASE_URL") or (
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
 DEFAULT_MODEL = os.getenv("SPECPILOT_MODEL", "claude-sonnet-5")
+# 코드 요약·화면/컴포넌트 선택처럼 양이 많고 단순한 일에 쓰는 저렴한 모델
+CHEAP_MODEL = os.getenv("SPECPILOT_CHEAP_MODEL", "claude-haiku-4-5")
 
 # Java 백엔드(로그인/회원가입) 주소. 여기 /api/auth/validate 로 토큰을 검증한다.
 JAVA_AUTH_URL = os.getenv("JAVA_AUTH_URL", "http://localhost:8080")
@@ -46,13 +48,30 @@ class StageConfig:
     max_tokens: int          # thinking 이 켜져 있으면 thinking + 답변 합산 상한
     thinking: str = "adaptive"   # "adaptive"(모델이 필요한 만큼 생각) | "disabled"
     effort: str = "low"          # adaptive 일 때만 의미 있음: low | medium | high
+    # system 프롬프트(+출력 스키마)를 프롬프트 캐시에 올린다. 같은 단계를 여러 번 부를 때 두 번째부터 입력 단가의 10%.
+    # 1,024 토큰(Sonnet 5 기준) 미만이면 API 가 조용히 캐시하지 않는다 -> usage 의 cache_read_tokens 로 확인.
+    cache_system: bool = False
+    # 같은 입력(프롬프트·모델·설정·데이터)이면 LLM 을 다시 부르지 않고 저장된 응답을 쓴다 (llm/result_cache.py).
+    # 판정(verify)은 같은 입력으로 여러 번 돌려 흔들림을 재는 실험이 있어 끈다.
+    reuse_results: bool = False
 
 
 # 단계 이름은 prompts/<이름>.md 파일명과 같다.
 STAGE_CONFIG: dict[str, StageConfig] = {
-    "extract_requirements": StageConfig(DEFAULT_MODEL, max_tokens=32768, thinking="adaptive", effort="low"),
-    "make_checklist":       StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="disabled"),
-    "verify":               StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="adaptive", effort="medium"),
+    "extract_requirements": StageConfig(DEFAULT_MODEL, max_tokens=32768, thinking="adaptive", effort="low",
+                                        cache_system=True, reuse_results=True),
+    "make_checklist":       StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="disabled",
+                                        cache_system=True, reuse_results=True),
+    # 코드 선택: 요약(1단계) → 화면·컴포넌트 고르기(2단계). 저렴한 모델, thinking 끔.
+    # 같은 코드·요구사항이면 같은 답을 재사용한다. 지시문이 짧아(Haiku 캐시 최소 길이 미만) system 캐시는 켜지 않는다.
+    "summarize_components": StageConfig(CHEAP_MODEL, max_tokens=8192, thinking="disabled", reuse_results=True),
+    "summarize_screens":    StageConfig(CHEAP_MODEL, max_tokens=4096, thinking="disabled", reuse_results=True),
+    "select_screens":       StageConfig(CHEAP_MODEL, max_tokens=1024, thinking="disabled", reuse_results=True),
+    "select_components":    StageConfig(CHEAP_MODEL, max_tokens=1024, thinking="disabled", reuse_results=True),
+    # 항목 여러 개를 한 번에 판정하므로 thinking + 항목 수만큼의 답변이 들어갈 여유를 둔다.
+    # 판정 지시문은 모든 호출에 같으므로 system 캐시를 켠다 (두 번째 호출부터 지시문 입력 단가 10%). 판정 결과는 바뀌지 않는다.
+    # 응답 재사용(reuse_results)은 흔들림 측정 실험 때문에 끈 채로 둔다.
+    "verify":               StageConfig(DEFAULT_MODEL, max_tokens=16384, thinking="adaptive", effort="medium", cache_system=True),
     "gen_tests":            StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="disabled"),
 }
 
@@ -63,8 +82,40 @@ PRICES: dict[str, dict[str, float]] = {
     "claude-haiku-4-5": {"input": 1.0, "output": 5.0, "cache_read": 0.10, "cache_write": 1.25},
 }
 
-# 검증 한 번에 LLM 에 보여줄 코드 분량 상한 (토큰 추정치)
-VERIFY_CODE_TOKEN_BUDGET = int(os.getenv("SPECPILOT_CODE_TOKEN_BUDGET", "6000"))
+# 판정 호출 한 번에 묶을 체크리스트 항목 수. 항목이 이보다 많으면 여러 번에 나눠 부른다.
+# 너무 크게 잡으면 항목 하나하나를 덜 꼼꼼히 볼 수 있으므로 정확도를 보며 조정한다.
+VERIFY_BATCH_SIZE = int(os.getenv("SPECPILOT_VERIFY_BATCH_SIZE", "8"))
+
+# 판정 지시문: prompts/<이름>.md 중 verify 로 시작하는 파일. 기본은 verify (prompts/verify.md — 팀 공용).
+# 비교 실험 때 SPECPILOT_VERIFY_PROMPT=verify_new 처럼 파일 이름(.md 뺀 것)으로 고른다. 모델·설정은 verify 와 같다.
+VERIFY_STAGE = os.getenv("SPECPILOT_VERIFY_PROMPT", "verify")
+if not VERIFY_STAGE.startswith("verify") or not (PROMPT_DIR / f"{VERIFY_STAGE}.md").exists():
+    _choices = sorted(p.stem for p in PROMPT_DIR.glob("verify*.md"))
+    raise ValueError(f"SPECPILOT_VERIFY_PROMPT={VERIFY_STAGE!r} 인 판정 지시문이 없습니다. 가능: {_choices}")
+STAGE_CONFIG.setdefault(VERIFY_STAGE, STAGE_CONFIG["verify"])
+
+# ---- 코드 선택 (계층형 코드 지도, specpilot/codemap) ----
+# 고른 컴포넌트에서 의존 코드를 몇 단계까지 붙일지. 같은 파일·훅→Provider·화면→서버 핸들러 연결은 깊이를 세지 않는다.
+# React 샘플은 2 가 필요했다 (로그인 화면 → useAuth/AuthProvider → authApi → 서버 → authService).
+CONTEXT_DEP_DEPTH = int(os.getenv("SPECPILOT_CONTEXT_DEP_DEPTH", "2"))
+# 판정 한 번에 보여줄 코드 상한 (토큰 추정치). 넘으면 깊은 의존부터 시그니처·요약으로 줄인다.
+CONTEXT_TOKEN_CAP = int(os.getenv("SPECPILOT_CONTEXT_TOKEN_CAP", "12000"))
+# 고른 화면이 쓰는 클래스의 CSS 규칙을 따로 붙이는 상한 (토큰 추정치). 0 이면 CSS 를 붙이지 않는다.
+# 화면 하나가 쓰는 클래스의 규칙 전부는 1,000~2,200 토큰 정도라, 여러 화면이 같이 쓰는 클래스부터 잘린다.
+STYLE_TOKEN_CAP = int(os.getenv("SPECPILOT_STYLE_TOKEN_CAP", "1500"))
+# 기획서 화면 이름 표 {화면 코드: 화면 이름} (verification/spec_screens.py). 화면 고르기·판정에 spec_screen 으로 넣는다.
+# 비어 있으면 끔. 예: SPECPILOT_SCREEN_MAP=sample/thinktree/screen_map.json
+SCREEN_MAP_PATH = os.getenv("SPECPILOT_SCREEN_MAP", "")
+# 요약 한 번에 묶어 보낼 코드 분량 (토큰 추정치)
+SUMMARY_BATCH_TOKENS = int(os.getenv("SPECPILOT_SUMMARY_BATCH_TOKENS", "8000"))
+# 화면 선택에서 고를 수 있는 최대 화면 수 (목록·상세처럼 한 요구사항이 여러 화면에 걸칠 수 있다)
+SELECT_MAX_SCREENS = int(os.getenv("SPECPILOT_SELECT_MAX_SCREENS", "3"))
+# 코드 지도(트리·요약·파일 해시) 저장 위치. 코드 폴더 경로마다 파일 하나.
+CODEMAP_DIR = Path(os.getenv("SPECPILOT_CODEMAP_DIR", str(BACKEND_DIR / "output" / "codemap")))
+
+# LLM 응답 재사용 캐시 (StageConfig.reuse_results 인 단계만). 끄기: SPECPILOT_RESULT_CACHE=0
+RESULT_CACHE_ENABLED = os.getenv("SPECPILOT_RESULT_CACHE", "1") != "0"
+RESULT_CACHE_DIR = Path(os.getenv("SPECPILOT_RESULT_CACHE_DIR", str(DATA_DIR / "llm_cache")))
 
 # 요구사항 몇 개를 동시에 처리할지 (LLM 호출 병렬 수). 1 이면 순서대로. 429 가 자주 뜨면 낮춘다.
 DEFAULT_PARALLEL = int(os.getenv("SPECPILOT_PARALLEL", "4"))
@@ -74,7 +125,12 @@ CODE_EXTENSIONS = {
     ".java", ".kt", ".py", ".js", ".jsx", ".ts", ".tsx", ".xml", ".sql", ".go", ".cs", ".jsp", ".html", ".vue",
     # 설정 파일. 업로드 용량 제한, 세션 시간 같은 값이 코드가 아니라 여기 있는 경우가 많다.
     ".properties", ".yml", ".yaml", ".json",
+    # 스타일. 상태에 따른 표시(체크 시 토글 위치, 숨김)가 여기에만 있는 경우가 있다. 규칙 단위로 잘라 쓴다 (codemap/styles.py).
+    ".css", ".scss",
 }
+# 코드가 아닌 생성 파일. 잠금 파일은 수천 줄이라 검색 인덱스를 오염시킨다.
+IGNORE_FILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "composer.lock", "Gemfile.lock", "poetry.lock", "Cargo.lock"}
+IGNORE_SUFFIXES = (".min.js", ".min.css", ".map", ".d.ts")
 IGNORE_DIRS = {
     ".git", ".svn", "node_modules", "target", "build", "dist", "out", "bin", ".gradle", ".mvn",
     ".venv", "venv", "__pycache__", ".idea", ".vscode", "coverage", ".next",

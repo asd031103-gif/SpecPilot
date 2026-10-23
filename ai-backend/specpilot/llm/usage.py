@@ -19,18 +19,22 @@ class UsageRecord:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    requirement_id: str = ""     # 요구사항 하나에 쓰인 호출이면 그 ID (코드 요약처럼 프로젝트 공통이면 빈 값)
+    from_cache: bool = False     # 응답 재사용 캐시에서 꺼냄 (API 호출 없음, 비용 0)
+    batch: bool = False          # Message Batches API 로 처리 (단가 50%)
 
     @property
     def cost_usd(self) -> float:
         p = PRICES.get(self.model)
         if not p:
             return 0.0
-        return (
+        cost = (
             self.input_tokens * p["input"]
             + self.output_tokens * p["output"]
             + self.cache_read_tokens * p["cache_read"]
             + self.cache_write_tokens * p["cache_write"]
         ) / 1_000_000
+        return cost * 0.5 if self.batch else cost
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -50,19 +54,40 @@ class UsageTracker:
         return sum(r.cost_usd for r in self.records)
 
     def summary(self) -> dict:
-        by_stage: dict[str, dict] = defaultdict(lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0,
-                                                         "cache_read_tokens": 0, "cost_usd": 0.0})
+        by_stage: dict[str, dict] = defaultdict(lambda: {"calls": 0, "reused": 0, "batch_calls": 0, "input_tokens": 0,
+                                                         "output_tokens": 0, "cache_read_tokens": 0,
+                                                         "cache_write_tokens": 0, "cost_usd": 0.0})
         for r in self.records:
             s = by_stage[r.stage]
+            if r.from_cache:
+                s["reused"] += 1
+                continue
             s["calls"] += 1
+            s["batch_calls"] += r.batch
             s["input_tokens"] += r.input_tokens
             s["output_tokens"] += r.output_tokens
             s["cache_read_tokens"] += r.cache_read_tokens
+            s["cache_write_tokens"] += r.cache_write_tokens
             s["cost_usd"] += r.cost_usd
+        by_req: dict[str, dict] = {}
+        for r in self.records:
+            if not r.requirement_id or r.from_cache:
+                continue
+            q = by_req.setdefault(r.requirement_id, {"calls": 0, "cost_usd": 0.0, "stages": {}})
+            q["calls"] += 1
+            q["cost_usd"] += r.cost_usd
+            st = q["stages"].setdefault(r.stage, {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0})
+            st["input_tokens"] += r.input_tokens
+            st["output_tokens"] += r.output_tokens
+            st["cache_read_tokens"] += r.cache_read_tokens
         for s in by_stage.values():
             s["cost_usd"] = round(s["cost_usd"], 4)
+        for q in by_req.values():
+            q["cost_usd"] = round(q["cost_usd"], 4)
         return {
-            "calls": len(self.records),
+            "calls": sum(not r.from_cache for r in self.records),     # 실제 API 호출 수
+            "reused": sum(r.from_cache for r in self.records),        # 응답 재사용으로 건너뛴 호출 수
             "total_cost_usd": round(self.total_cost_usd, 4),
             "by_stage": dict(by_stage),
+            "by_requirement": by_req,
         }

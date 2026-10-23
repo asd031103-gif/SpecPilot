@@ -126,6 +126,9 @@ class Requirement(BaseModel):
         default="문서 내 위치 확인 필요",
         description="원문 위치. 예: p.12, slide 3, 시트 회원/행 8, 2.1 로그인"
     )
+    # [추가] 이 요구사항이 속한 기획서 화면. 표를 행마다 요구사항으로 나누면 "이 버튼은 삭제 팝업 안에 있다" 같은 화면 정보가
+    # 행에서 떨어진다. 화면 고르기·판정이 그 정보를 쓰도록 추출 때 함께 남긴다. 예전 결과에는 없으므로 기본값은 빈 문자열.
+    screen: str = Field(default="", description="속한 기획서 화면. 팝업이면 '띄우는 화면 > 팝업 이름'")
     # [추가] 하나의 부모 요구사항 안에 있는 독립 검증 단위를 별도 ID로 보관한다.
     # 기본값은 기존 저장 데이터와 호환하기 위한 것이며, normalizer가 비어 있으면 1개를 만든다.
     atomic_requirements: list[AtomicRequirement] = Field(default_factory=list)
@@ -167,6 +170,7 @@ class RequirementDraft(BaseModel):
     original_text: str = Field(description="기획서 원문 문장 그대로")
     translated_text: str = Field(description="원문이 한국어가 아니면 한국어 번역. 한국어면 빈 문자열")
     source_location: str = Field(description="원문 위치. 예: slide 3, p.12, 시트 회원 행 8")
+    screen: str = Field(description="속한 기획서 화면 이름. 팝업이면 '띄우는 화면 > 팝업 이름'. 알 수 없으면 빈 문자열")
     uncertainty_status: str = Field(description="CLEAR | NEEDS_REVIEW")
     uncertainty_reason: str = Field(description="NEEDS_REVIEW 인 이유. CLEAR 면 빈 문자열")
     clarification_questions: list[str] = Field(description="사람이 확인할 질문. 없으면 빈 배열")
@@ -209,6 +213,7 @@ def draft_to_requirement(draft: RequirementDraft, source_document: str) -> Requi
         translated_text=draft.translated_text,
         source_document=source_document,
         source_location=draft.source_location or "문서 내 위치 확인 필요",
+        screen=draft.screen.strip(),
         uncertainty=RequirementUncertainty(
             status=status, reason=draft.uncertainty_reason, clarification_questions=draft.clarification_questions,
         ),
@@ -269,6 +274,12 @@ class Verification(BaseModel):
         return v.lower() if isinstance(v, str) else v
 
 
+class VerificationList(BaseModel):
+    """판정 단계 LLM 응답. 요구사항 하나의 항목들을 한 번에 판정한다."""
+
+    verifications: list[Verification]
+
+
 # ---------------------------------------------------------------------------
 # 4. TestCase  (요구사항 + 판정 결과 -> 테스트 케이스)
 # ---------------------------------------------------------------------------
@@ -295,3 +306,5 @@ class RequirementStatus(BaseModel):
     status: Status
     item_count: int
     counts: dict[str, int]
+    # 추출 단계가 원문만으로 확정할 수 없다고 표시한(NEEDS_REVIEW) 요구사항의 이유. 판정(status)은 바꾸지 않고 따로 알린다.
+    spec_review: str = ""

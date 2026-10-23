@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from specpilot.schemas import RequirementStatus, Status, Verification
+from specpilot.schemas import Requirement, RequirementStatus, Status, UncertaintyStatus, Verification
 
 
 def aggregate_status(verifications: list[Verification]) -> Status:
@@ -32,11 +32,28 @@ def aggregate_status(verifications: list[Verification]) -> Status:
     return Status.IMPLEMENTED
 
 
-def requirement_status(requirement_id: str, verifications: list[Verification]) -> RequirementStatus:
+def spec_review_reason(requirement: Requirement) -> str:
+    """추출 단계의 NEEDS_REVIEW 이유 (요구사항 자체 + 세부 요구사항). 없으면 빈 문자열.
+
+    기획서 오기·문장 잘림·수치 누락 등 기획서 쪽 문제라 판정과 별개로 사람이 확인해야 한다.
+    """
+    uncertainties = [requirement.uncertainty] + [a.uncertainty for a in requirement.atomic_requirements]
+    reasons: list[str] = []
+    for u in uncertainties:
+        if u.status != UncertaintyStatus.NEEDS_REVIEW:
+            continue
+        reason = u.reason.strip() or "원문만으로 확정할 수 없음 (이유 없음)"
+        if reason not in reasons:
+            reasons.append(reason)
+    return " / ".join(reasons)
+
+
+def requirement_status(requirement_id: str, verifications: list[Verification], spec_review: str = "") -> RequirementStatus:
     counts = Counter(v.status.value for v in verifications)
     return RequirementStatus(
         requirement_id=requirement_id,
         status=aggregate_status(verifications),
         item_count=len(verifications),
         counts=dict(counts),
+        spec_review=spec_review,
     )

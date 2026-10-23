@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import json
-import zipfile
 
 import openpyxl
 import pytest
@@ -11,61 +10,113 @@ from specpilot.documents.parsers import read_document
 from specpilot.pipeline.runner import RunResult, run_pipeline
 from specpilot.schemas import Status
 
+# 실제 ThinkTree 요구사항 중 판정 경로가 서로 다른 4개 (가짜 LLM 이 화면을 고르는 규칙은 conftest.FAKE_SCREEN_RULES)
+#   LOGIN-002-C    회원가입 → POST /signup → MemberService (서버 메시지 불일치)
+#   NOTICE-001-2-1 공지 목록 → notice-list.js (구현)
+#   MYPAGE-001-11  마이페이지 → 가짜가 보여주지 않은 줄을 인용 (근거 검증이 확인필요로 낮춤)
+#   LOGIN-001-A    로그인 화면 → 가짜 기본값 미구현 후보
+SUBSET = ["LOGIN-002-C", "NOTICE-001-2-1", "MYPAGE-001-11", "LOGIN-001-A"]
 
-def test_full_pipeline_with_fake_llm(fake_llm, sample_paths, tmp_path):
-    spec, code = sample_paths
-    result = run_pipeline(read_document(spec), code)
 
-    assert [r.id for r in result.requirements] == [f"REQ-00{i}" for i in range(1, 8)]
-    assert len(result.checklist) == 14 and len(result.verifications) == 14
-    assert all(it.category.value in {"API", "LOGIC", "DATA", "ERROR"} for it in result.checklist)  # "logic" 소문자 정규화
+def _existing(result_json):
+    loaded = RunResult.load_json(result_json.parent)
+    assert loaded is not None and loaded.checklist, "output/result.json 에 요구사항·체크리스트가 있어야 합니다"
+    return loaded
 
+
+def _schemas(fake_llm) -> list[str]:
+    return [c["schema"] for c in fake_llm.calls]
+
+
+def test_verify_with_codemap_on_thinktree_spring(fake_llm, thinktree, tmp_path):
+    spring, _, result_json = thinktree
+    result = run_pipeline(None, spring, stages=("verify", "tests"), existing=_existing(result_json), only_prefixes=SUBSET)
+
+    assert {r.id for r in result.requirements} == set(SUBSET)
     statuses = {s.requirement_id: s.status for s in result.requirement_statuses()}
-    assert statuses["REQ-004"] == Status.MISMATCH
-    assert statuses["REQ-006"] == Status.NOT_FOUND
-    assert statuses["REQ-007"] == Status.NEEDS_REVIEW          # 지어낸 줄번호 -> 근거 검증이 낮춤
-    assert statuses["REQ-001"] == Status.IMPLEMENTED
-    assert any("보여주지 않은 줄" in p for p in result.grounding_problems["REQ-007-C1"])
+    assert statuses["LOGIN-002-C"] == Status.MISMATCH
+    assert statuses["NOTICE-001-2-1"] == Status.IMPLEMENTED
+    assert statuses["MYPAGE-001-11"] == Status.NEEDS_REVIEW               # 지어낸 줄번호 -> 근거 검증이 낮춤
+    assert statuses["LOGIN-001-A"] == Status.NOT_FOUND
+    assert any("보여주지 않은 줄" in p for k, ps in result.grounding_problems.items() if k.startswith("MYPAGE") for p in ps)
 
-    # 호출 횟수: 추출 1 + 체크리스트 7 + 판정 14 + 테스트 7
-    assert len(fake_llm.calls) == 1 + 7 + 14 + 7
-    # 판정 호출은 코드 블록에 캐시 표시가 있어야 한다
-    verify_calls = [c for c in fake_llm.calls if c["schema"] == "Verification"]
-    assert all(c["cached"] for c in verify_calls)
-    # 단계별 thinking 설정이 전달된다
-    assert fake_llm.calls[0]["effort"] == "low" and "thinking" not in fake_llm.calls[0]["kwargs"]
-    assert fake_llm.calls[1]["kwargs"].get("thinking") == {"type": "disabled"} and fake_llm.calls[1]["effort"] is None
+    # 코드 선택: 회원가입 화면을 고르면 폼 제출 → 컨트롤러 → 서비스까지 따라온다
+    sel = result.code_selection["LOGIN-002-C"]
+    assert [s["id"].rsplit("/", 1)[-1] for s in sel["screens"]] == ["signup.html#(template)"]
+    shown_files = {c["file"].rsplit("/", 1)[-1] for c in result.shown_code["LOGIN-002-C"]}
+    assert {"signup.html", "AuthController.java", "MemberService.java", "application.yml"} <= shown_files
 
-    u = result.usage.summary()
-    assert u["calls"] == 29 and u["total_cost_usd"] > 0
+    # 판정 요청에 코드를 가져온 화면 후보(candidate_screens)와 기획서 위치(source_location)가 들어간다
+    verify_text = next(c["text"] for c in fake_llm.calls if c["schema"] == "VerificationList" and '"LOGIN-002-C"' in c["text"])
+    assert '"candidate_screens": [\n    "auth/signup (/signup)"' in verify_text and '"source_location"' in verify_text
+    assert '"screen":' not in verify_text                 # 판정 대상 화면으로 못박지 않는다
+
+    # 호출: 요약(컴포넌트 묶음 + 화면 1) + 요구사항마다 화면 선택·컴포넌트 선택·판정·테스트
+    names = _schemas(fake_llm)
+    assert names.count("ScreenSummaryList") == 1 and names.count("NodeSummaryList") >= 1
+    for schema in ("ScreenSelection", "ComponentSelection", "VerificationList", "TestCaseList"):
+        assert names.count(schema) == len(SUBSET), schema
+    # 화면 목록은 모든 요구사항에 같으므로 캐시 표시를 한다. 판정은 요구사항마다 한 번이라 캐시하지 않는다.
+    assert all(c["cached"] for c in fake_llm.calls if c["schema"] == "ScreenSelection")
+    assert not any(c["cached"] for c in fake_llm.calls if c["schema"] == "VerificationList")
+    # 단계별 모델: 선택은 저렴한 모델, 판정은 상위 모델
+    model = {c["schema"]: c["model"] for c in fake_llm.calls}
+    assert model["ScreenSelection"] == "claude-haiku-4-5" and model["VerificationList"] == "claude-sonnet-5"
+
+    # 요구사항 단위 사용량
+    by_req = result.usage.summary()["by_requirement"]
+    assert set(by_req) == set(SUBSET)
+    assert set(by_req["LOGIN-002-C"]["stages"]) == {"select_screens", "select_components", "verify", "gen_tests"}   # 판정은 기본 지시문 verify
+
+    # 두 번째 실행은 저장된 코드 지도의 요약을 재사용한다 (파일이 안 바뀌었으므로 요약 호출 0)
+    fake_llm.calls.clear()
+    run_pipeline(None, spring, stages=("verify",), existing=_existing(result_json), only_prefixes=SUBSET[:1])
+    assert "NodeSummaryList" not in _schemas(fake_llm) and "ScreenSummaryList" not in _schemas(fake_llm)
 
     # JSON 저장/복원 후 뒷 단계만 재실행
     result.save_json(tmp_path)
     loaded = RunResult.load_json(tmp_path)
-    assert len(loaded.checklist) == 14
+    assert loaded.code_selection.keys() == result.code_selection.keys()
     before = len(fake_llm.calls)
-    again = run_pipeline(None, code, stages=("tests",), existing=loaded)
-    assert len(fake_llm.calls) - before == 7
-    assert len(again.test_cases) == 7 and again.test_cases[0].id == "TC-001-1"
+    again = run_pipeline(None, spring, stages=("tests",), existing=loaded)
+    assert len(fake_llm.calls) - before == len(SUBSET) and len(again.test_cases) == len(SUBSET)
 
 
-def test_verify_without_matching_code_is_needs_review(fake_llm, sample_paths, tmp_path):
-    spec, _ = sample_paths
-    empty_repo = tmp_path / "empty"
-    empty_repo.mkdir()
-    (empty_repo / "readme.py").write_text("# nothing here\n", encoding="utf-8")
-    result = run_pipeline(read_document(spec), empty_repo, stages=("extract", "checklist", "verify"))
+def test_verify_with_codemap_on_thinktree_react(fake_llm, thinktree):
+    _, react, result_json = thinktree
+    result = run_pipeline(None, react, stages=("verify",), existing=_existing(result_json), only_prefixes=["LOGIN-002-C"])
+    shown_files = {c["file"].rsplit("/", 1)[-1] for c in result.shown_code["LOGIN-002-C"]}
+    # 회원가입 화면 → authApi.signup → 서버 라우트 → authService (서버 메시지가 있는 곳)
+    assert {"SignupPage.jsx", "authApi.js", "authRoutes.js", "authService.js"} <= shown_files
+
+
+def test_requirement_without_screen_is_needs_review(fake_llm, thinktree, monkeypatch):
+    spring, _, result_json = thinktree
+    original = fake_llm._answer
+    monkeypatch.setattr(fake_llm, "_answer", lambda schema, text: {"screens": []} if schema == "ScreenSelection" else original(schema, text))
+    result = run_pipeline(None, spring, stages=("verify",), existing=_existing(result_json), only_prefixes=["LOGIN-002-C"])
     assert all(v.status == Status.NEEDS_REVIEW for v in result.verifications)
-    assert not [c for c in fake_llm.calls if c["schema"] == "Verification"]   # LLM 을 부르지 않았다
+    names = _schemas(fake_llm)
+    assert "ComponentSelection" not in names and "VerificationList" not in names   # 코드가 없으면 판정 LLM 을 부르지 않는다
 
 
-def test_stage_order_is_enforced(fake_llm, sample_paths):
-    _, code = sample_paths
+def test_unsupported_project_raises(fake_llm, thinktree, tmp_path):
+    from specpilot.codemap.build import UnsupportedProjectError
+
+    _, _, result_json = thinktree
+    repo_dir = tmp_path / "py"
+    repo_dir.mkdir()
+    (repo_dir / "auth_service.py").write_text("MAX_LOGIN_FAILURES = 10\n", encoding="utf-8")
+    with pytest.raises(UnsupportedProjectError, match="React"):
+        run_pipeline(None, repo_dir, stages=("verify",), existing=_existing(result_json), only_prefixes=["LOGIN-002-C"])
+
+
+def test_stage_order_is_enforced(fake_llm, tmp_path):
     with pytest.raises(ValueError):
-        run_pipeline(None, code, stages=("verify",))
+        run_pipeline(None, tmp_path, stages=("verify",))
 
 
-def test_db_roundtrip_and_excel(fake_llm, sample_paths, tmp_path, monkeypatch):
+def test_db_roundtrip_and_excel(fake_llm, thinktree, tmp_path):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
@@ -77,24 +128,23 @@ def test_db_roundtrip_and_excel(fake_llm, sample_paths, tmp_path, monkeypatch):
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)()
 
-    spec, code = sample_paths
-    result = run_pipeline(read_document(spec), code)
-    project = repo.create_project(session, owner_id=1, name="t", spec_path=str(spec), code_root=str(code))
+    spring, _, result_json = thinktree
+    result = run_pipeline(None, spring, stages=("verify", "tests"), existing=_existing(result_json), only_prefixes=SUBSET)
+    project = repo.create_project(session, owner_id=1, name="t", spec_path="spec.pptx", code_root=str(spring))
     repo.save_result(session, project.id, result)
 
     loaded = repo.load_result(session, project.id)
     assert [r.id for r in loaded.requirements] == [r.id for r in result.requirements]
     assert {s.requirement_id: s.status for s in loaded.requirement_statuses()} == {s.requirement_id: s.status for s in result.requirement_statuses()}
-    assert loaded.grounding_problems.get("REQ-007-C1")
-    assert repo.usage_summary(session, project.id)["calls"] == 29
+    assert loaded.code_selection == result.code_selection
+    assert repo.usage_summary(session, project.id)["calls"] == result.usage.summary()["calls"]
 
     wb = openpyxl.load_workbook(io.BytesIO(export_bytes(loaded)))
     assert wb.sheetnames == ["테스트 사양서", "구현 현황", "구현 체크리스트"]
-    assert wb["테스트 사양서"].max_row == 1 + 7
-    assert wb["구현 현황"]["D5"].value == "불일치"      # REQ-004
+    assert wb["테스트 사양서"].max_row == 1 + len(SUBSET)
 
 
-def test_http_api_end_to_end(fake_llm, sample_paths, tmp_path, monkeypatch):
+def test_http_api_end_to_end(fake_llm, thinktree, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -112,39 +162,31 @@ def test_http_api_end_to_end(fake_llm, sample_paths, tmp_path, monkeypatch):
     monkeypatch.setattr(api, "get_session", lambda: factory())
     monkeypatch.setattr(api, "DATA_DIR", tmp_path / "data")
     # 테스트는 Java 인증 서버 없이 도니까, 토큰 검증을 우회하고 고정 사용자로 취급한다.
-    api.app.dependency_overrides[get_current_user_id] = lambda: 1
+    monkeypatch.setitem(api.app.dependency_overrides, get_current_user_id, lambda: 1)
 
-    spec, code = sample_paths
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.write(code / "auth_service.py", "app/auth_service.py")
-
+    spring, _, _ = thinktree
+    spec = "# 회원가입\n\n- REQ-001: 이미 가입된 이메일로 가입하면 '이미 가입된 이메일입니다.' 를 표시한다.\n"
     client = TestClient(api.app)
     assert client.get("/health").json() == {"ok": True}
 
-    created = client.post("/projects", data={"name": "샘플"},
-                          files={"spec": ("spec.md", spec.read_bytes(), "text/markdown"),
-                                 "code_zip": ("code.zip", buf.getvalue(), "application/zip")})
+    created = client.post("/projects", data={"name": "샘플", "code_path": str(spring)},
+                          files={"spec": ("spec.md", spec.encode("utf-8"), "text/markdown")})
     assert created.status_code == 201, created.text
     pid = created.json()["id"]
 
     run = client.post(f"/projects/{pid}/run", json={"stages": ["extract", "checklist", "verify", "tests"]})
     assert run.status_code == 202
-    # TestClient 는 백그라운드 작업을 응답 후 동기로 끝낸다
-    project = client.get(f"/projects/{pid}").json()
+    project = client.get(f"/projects/{pid}").json()       # TestClient 는 백그라운드 작업을 응답 후 동기로 끝낸다
     assert project["status"] == "done", project
-    assert project["usage"]["calls"] == 29
 
     reqs = client.get(f"/projects/{pid}/requirements").json()
-    assert reqs["summary"]["total"] == 7 and reqs["summary"]["불일치"] == 1
-    req4 = next(r for r in reqs["requirements"] if r["id"] == "REQ-004")
-    assert req4["status"] == "불일치" and req4["checklist"][0]["verification"]["status"] == "불일치"
+    assert reqs["summary"]["total"] == 1 and reqs["summary"]["불일치"] == 1
 
-    ev = client.get(f"/projects/{pid}/requirements/REQ-004/evidence").json()
-    assert ev and ev[0]["file"] == "app/auth_service.py"
-    assert any(line["highlight"] and "MAX_LOGIN_FAILURES" in line["text"] for line in ev[0]["snippet"])
+    ev = client.get(f"/projects/{pid}/requirements/REQ-001/evidence").json()
+    assert ev and ev[0]["file"].endswith("MemberService.java")
+    assert any(line["highlight"] and "이미 등록된 이메일" in line["text"] for line in ev[0]["snippet"])
 
-    assert len(client.get(f"/projects/{pid}/test-cases").json()) == 7
+    assert len(client.get(f"/projects/{pid}/test-cases").json()) == 1
     xlsx = client.get(f"/projects/{pid}/export/test-spec.xlsx")
     assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"
 
@@ -154,33 +196,34 @@ def test_http_api_end_to_end(fake_llm, sample_paths, tmp_path, monkeypatch):
     assert json.loads(client.get(f"/projects/{pid}/test-cases").text)[0]["id"] == "TC-001-1"
 
 
-def test_parallel_run_matches_sequential(fake_llm, sample_paths):
-    spec, code = sample_paths
-    text = read_document(spec)
-    seq = run_pipeline(text, code, parallel=1)
+def test_parallel_run_matches_sequential(fake_llm, thinktree, monkeypatch):
+    from specpilot import config
+
+    monkeypatch.setattr(config, "RESULT_CACHE_ENABLED", False)   # 두 번째 실행도 실제로 호출하게 (응답 재사용 끔)
+    spring, _, result_json = thinktree
+    seq = run_pipeline(None, spring, stages=("verify", "tests"), existing=_existing(result_json), only_prefixes=SUBSET, parallel=1)
     n_seq = len(fake_llm.calls)
-    par = run_pipeline(text, code, parallel=4)
-    assert len(fake_llm.calls) - n_seq == n_seq                      # 호출 수 동일
-    assert [r.id for r in par.requirements] == [r.id for r in seq.requirements]
-    assert [c.id for c in par.checklist] == [c.id for c in seq.checklist]       # 순서 보존
+    par = run_pipeline(None, spring, stages=("verify", "tests"), existing=_existing(result_json), only_prefixes=SUBSET, parallel=4)
+    # 두 번째 실행은 저장된 요약을 재사용하므로 요약 호출만큼 적다
+    summary_calls = sum(1 for c in fake_llm.calls[:n_seq] if c["schema"] in ("NodeSummaryList", "ScreenSummaryList"))
+    assert len(fake_llm.calls) - n_seq == n_seq - summary_calls
     assert [(v.checklist_item_id, v.status) for v in par.verifications] == [(v.checklist_item_id, v.status) for v in seq.verifications]
     assert [t.id for t in par.test_cases] == [t.id for t in seq.test_cases]
+    assert par.code_selection == seq.code_selection
     assert par.grounding_problems.keys() == seq.grounding_problems.keys()
-    assert par.usage.summary()["calls"] == seq.usage.summary()["calls"]
 
 
-def test_parallel_failure_propagates(fake_llm, sample_paths, monkeypatch):
+def test_parallel_failure_propagates(fake_llm, thinktree, monkeypatch):
     import specpilot.pipeline.runner as runner_module
 
-    spec, code = sample_paths
-    text = read_document(spec)
+    spring, _, result_json = thinktree
 
     def boom(req):
         raise RuntimeError(f"fail {req.id}")
 
     monkeypatch.setattr(runner_module, "make_checklist", boom)
     with pytest.raises(RuntimeError):
-        run_pipeline(text, code, stages=("extract", "checklist"), parallel=3)
+        run_pipeline(None, spring, stages=("checklist",), existing=_existing(result_json), only_prefixes=SUBSET, parallel=3)
 
 
 def test_pptx_parser_reads_tables(tmp_path):
@@ -204,13 +247,12 @@ def test_pptx_parser_reads_tables(tmp_path):
     assert text.index("LOGIN-001") < text.index("[표]")     # 위에서 아래 순서
 
 
-def test_truncated_output_raises_clear_error(fake_llm, sample_paths):
+def test_truncated_output_raises_clear_error(fake_llm):
     from specpilot.llm.client import LLMTruncatedError
 
-    spec, code = sample_paths
     fake_llm.truncate_next = True
     with pytest.raises(LLMTruncatedError, match="max_tokens"):
-        run_pipeline(read_document(spec), code, stages=("extract",))
+        run_pipeline("- REQ-001: 로그인한다.", None, stages=("extract",))
 
 
 def test_split_document_by_slides_and_unique_ids():
@@ -229,13 +271,38 @@ def test_split_document_by_slides_and_unique_ids():
     assert [r.id for r in reqs] == ["LOGIN-001-2", "LOGIN-001-2-2", "LOGIN-001-2-3", "REQ-004"]
 
 
-def test_only_prefixes_limits_later_stages(fake_llm, sample_paths):
-    spec, code = sample_paths
-    full = run_pipeline(read_document(spec), code, stages=("extract", "checklist"))
-    n_calls = len(fake_llm.calls)
-    sub = run_pipeline(None, code, stages=("verify", "tests"), existing=full, only_prefixes=["REQ-004", "REQ-006"])
-    assert [r.id for r in sub.requirements] == ["REQ-004", "REQ-006"]
-    assert {c.requirement_id for c in sub.checklist} == {"REQ-004", "REQ-006"}
-    assert len(fake_llm.calls) - n_calls == 4 + 2               # 판정 4 (항목 2개씩) + 테스트 2
+def test_only_prefixes_limits_later_stages(fake_llm, thinktree):
+    spring, _, result_json = thinktree
+    sub = run_pipeline(None, spring, stages=("tests",), existing=_existing(result_json), only_prefixes=["LOGIN-002-C", "NOTICE-001-2-1"])
+    assert [r.id for r in sub.requirements] == ["LOGIN-002-C", "NOTICE-001-2-1"]
+    assert {c.requirement_id for c in sub.checklist} == {"LOGIN-002-C", "NOTICE-001-2-1"}
+    assert _schemas(fake_llm) == ["TestCaseList", "TestCaseList"]
     with pytest.raises(ValueError, match="only"):
-        run_pipeline(None, code, stages=("verify",), existing=full, only_prefixes=["NOPE"])
+        run_pipeline(None, spring, stages=("verify",), existing=_existing(result_json), only_prefixes=["NOPE"])
+
+
+def test_prohibited_actions_only_when_action_name_is_attached():
+    from specpilot.verification.related import prohibited_actions
+
+    assert prohibited_actions("(4) 공지 게시물은 프론트 화면에서 삭제할 수 없다.") == ["삭제"]
+    assert prohibited_actions("Input을 클릭해도 입력할 수 없으며 수정할 수 없다.") == ["입력", "수정"]
+    assert prohibited_actions("이메일은 변경 불가") == ["변경"]
+    assert prohibited_actions("50자가 넘어가면 입력을 할 수 없으며") == []          # 조사가 끼면 동작 이름을 확정하지 않는다
+    assert prohibited_actions("클릭 할 때마다 카운트가 올라가지 않는다.") == []      # '~하지 않는다' 는 대상 아님
+
+
+def test_verify_sends_related_requirements_for_prohibition(fake_llm, thinktree):
+    """금지문(삭제할 수 없다)이면 같은 기획서에서 그 동작을 다루는 요구사항을 참고로 보낸다. --only 로 줄여도 전체에서 찾는다."""
+    spring, _, result_json = thinktree
+    result = run_pipeline(None, spring, stages=("verify",), existing=_existing(result_json),
+                          only_prefixes=["NOTICE-001-1-3", "LOGIN-002-C"])
+
+    assert result.code_selection["NOTICE-001-1-3"]["related_requirements"] == [
+        "NOTICE-004-E", "NOTICE-005-0", "NOTICE-005-A", "NOTICE-005-B"]           # 첨부파일 x 삭제(NOTICE-002-7-1)는 기능 이름에 없어 제외
+    text = next(c["text"] for c in fake_llm.calls if c["schema"] == "VerificationList" and '"NOTICE-001-1-3"' in c["text"])
+    assert '"related_requirements"' in text and "공지사항 삭제 처리" in text
+
+    assert "related_requirements" not in result.code_selection["LOGIN-002-C"]      # 금지문이 없으면 붙이지 않는다
+    text = next(c["text"] for c in fake_llm.calls if c["schema"] == "VerificationList" and '"LOGIN-002-C"' in c["text"])
+    assert '"related_requirements"' not in text
+
