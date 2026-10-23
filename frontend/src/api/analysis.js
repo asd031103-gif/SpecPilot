@@ -87,6 +87,15 @@ export function getTestCases(id) {
   return request(`/projects/${id}/test-cases`);
 }
 
+export function getCodemap(id) {
+  return request(`/projects/${id}/codemap`);
+}
+
+export function getSource(id, { file, start, end }) {
+  const params = new URLSearchParams({ file, start: String(start), end: String(end) });
+  return request(`/projects/${id}/source?${params}`);
+}
+
 export async function downloadTestSpec(id) {
   const response = await fetch(`${API_BASE_URL}/projects/${id}/export/test-spec.xlsx`, {
     headers: authHeaders(),

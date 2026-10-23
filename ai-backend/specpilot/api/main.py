@@ -17,6 +17,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from specpilot.api.auth import get_current_user_id
+from specpilot.api.codemap_view import project_codemap
 from specpilot.code.loader import load_repo
 from specpilot.config import CORS_ORIGINS, DATA_DIR, DEFAULT_PARALLEL
 from specpilot.db import repository as repo
@@ -309,6 +310,45 @@ def evidence_snippets(project_id: int, req_id: str, context: int = 3, current_us
                     "snippet": [{"line": n, "text": f.lines[n - 1], "highlight": e.start_line <= n <= e.end_line} for n in range(start, end + 1)],
                 })
         return out
+    finally:
+        session.close()
+
+
+@app.get("/projects/{project_id}/codemap")
+def get_codemap(project_id: int, current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """코드 분석 탭: 라우트 → 화면 → 컴포넌트 → 의존 코드 트리. LLM 을 부르지 않는다.
+
+    판정을 돌린 뒤라면 저장된 화면·컴포넌트 요약이 함께 온다. 지원하지 않는 프로젝트면 supported=false 와 이유.
+    """
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        if not project.code_root or not Path(project.code_root).exists():
+            raise HTTPException(404, "업로드된 코드가 없습니다")
+        return project_codemap(project.code_root, project.scope_paths or None)
+    finally:
+        session.close()
+
+
+MAX_SOURCE_LINES = 400
+
+
+@app.get("/projects/{project_id}/source")
+def get_source(project_id: int, file: str, start: int = 1, end: int | None = None,
+               current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """코드 지도 노드의 원문. 업로드된 코드 파일(load_repo 가 읽는 파일)만 열 수 있다."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        code = next((f for f in load_repo(project.code_root) if f.path == file), None)
+        if code is None:
+            raise HTTPException(404, "파일이 없습니다")
+        start = max(1, start)
+        end = min(code.line_count, end or code.line_count, start + MAX_SOURCE_LINES - 1)
+        return {
+            "file": file, "start_line": start, "end_line": end, "total_lines": code.line_count,
+            "lines": [{"line": n, "text": code.lines[n - 1]} for n in range(start, end + 1)],
+        }
     finally:
         session.close()
 

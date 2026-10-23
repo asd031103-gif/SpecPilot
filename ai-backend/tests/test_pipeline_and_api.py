@@ -306,3 +306,53 @@ def test_verify_sends_related_requirements_for_prohibition(fake_llm, thinktree):
     text = next(c["text"] for c in fake_llm.calls if c["schema"] == "VerificationList" and '"LOGIN-002-C"' in c["text"])
     assert '"related_requirements"' not in text
 
+
+def test_codemap_and_source_endpoints(fake_llm, thinktree, tmp_path, monkeypatch):
+    """코드 분석 탭: LLM 없이 코드 지도와 원문을 돌려주고, 업로드 코드 밖의 파일은 열지 않는다."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    import specpilot.api.main as api
+    import specpilot.db.session as db_session
+    from specpilot.api.auth import get_current_user_id
+    from specpilot.db.models import Base
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'api.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(db_session, "engine", engine)
+    monkeypatch.setattr(db_session, "SessionLocal", factory)
+    monkeypatch.setattr(api, "get_session", lambda: factory())
+    monkeypatch.setattr(api, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr("specpilot.codemap.build.CODEMAP_DIR", tmp_path / "codemap")
+    monkeypatch.setitem(api.app.dependency_overrides, get_current_user_id, lambda: 1)
+    client = TestClient(api.app)
+
+    def create(code_path):
+        res = client.post("/projects", data={"name": "지도", "code_path": str(code_path)},
+                          files={"spec": ("spec.md", b"# spec\n", "text/markdown")})
+        assert res.status_code == 201, res.text
+        return res.json()["id"]
+
+    spring, react, _ = thinktree
+    for code, router in ((spring, "spring-mvc"), (react, "react-router")):
+        pid = create(code)
+        cm = client.get(f"/projects/{pid}/codemap").json()
+        assert cm["supported"] and cm["router"] == router
+        assert cm["summarized"] is False                     # 판정 전이라 요약은 없다
+        assert cm["counts"]["screens"] == len(cm["screens"]) > 0
+        screen = cm["screens"][0]
+        assert screen["routes"] and screen["id"] in cm["nodes"]
+
+        node = cm["nodes"][screen["id"]]
+        src = client.get(f"/projects/{pid}/source", params={"file": node["file"], "start": node["start_line"], "end": node["end_line"]}).json()
+        assert src["start_line"] == node["start_line"] and len(src["lines"]) == node["end_line"] - node["start_line"] + 1
+
+    assert client.get(f"/projects/{pid}/source", params={"file": "../../../.env"}).status_code == 404
+
+    unsupported = tmp_path / "py"
+    unsupported.mkdir()
+    (unsupported / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    cm = client.get(f"/projects/{create(unsupported)}/codemap").json()
+    assert cm["supported"] is False and "React" in cm["message"]

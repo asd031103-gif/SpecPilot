@@ -22,6 +22,7 @@ import Header from "../components/Header";
 import PageHero from "../components/PageHero";
 import { Button, Card, StatCard, StatusBadge, ResultTone } from "../components/ui";
 import PipelineStepper from "../components/PipelineStepper";
+import CodeMapView from "../components/CodeMapView";
 import { GroupedRequirementList, RequirementFilterBar } from "../components/RequirementFilters";
 import {
   EXTRACTION_VIEW,
@@ -713,18 +714,7 @@ export default function ProjectDetailPage() {
               </div>
             )}
 
-            {activeNav === "code" && (
-              <Card className="mt-6 p-6">
-                <h2 className="text-base font-bold text-slate-900">업로드된 코드</h2>
-                <p className="mt-2 text-sm text-slate-500">
-                  프로젝트 생성 시 업로드한 코드가 분석에 사용돼요. 코드 구조를 보여주는 화면은
-                  준비 중입니다.
-                </p>
-                <p className="mt-4 text-xs text-slate-400">
-                  코드와 요구사항의 대조 결과는 '검증 결과' 메뉴에서 확인할 수 있어요.
-                </p>
-              </Card>
-            )}
+            {activeNav === "code" && <CodeMapView projectId={proj.id} />}
 
             {activeNav === "results" && (
               <div className="mt-6">
