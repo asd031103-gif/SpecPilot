@@ -10,20 +10,34 @@ export const TYPE_LABEL = {
   non_functional: "비기능",
 };
 
-// 문제가 큰 판정부터 위로
-const STATUS_ORDER = ["불일치", "미구현 후보", "부분구현", "확인필요", "구현", "미판정"];
-export const statusRank = (status) => {
-  const index = STATUS_ORDER.indexOf(status);
-  return index === -1 ? STATUS_ORDER.length : index;
-};
-
 const TONE_DOT = {
   done: "bg-emerald-500",
   partial: "bg-amber-400",
   missing: "bg-rose-500",
   idle: "bg-slate-300",
 };
-export const statusDot = (status) => TONE_DOT[VERIFICATION_STATUS_TONE[status]] ?? TONE_DOT.idle;
+
+const rankIn = (order) => (status) => {
+  const index = order.indexOf(status);
+  return index === -1 ? order.length : index;
+};
+
+// 목록을 어떤 "상태" 로 거르고 정렬할지. 탭마다 보는 관점이 다르다.
+// - 검증 결과: 코드와 비교한 판정. 문제가 큰 판정부터 위로
+export const VERIFICATION_VIEW = {
+  statusOf: (r) => r.status,
+  rank: rankIn(["불일치", "미구현 후보", "부분구현", "확인필요", "구현", "미판정"]),
+  dot: (status) => TONE_DOT[VERIFICATION_STATUS_TONE[status]] ?? TONE_DOT.idle,
+};
+
+// - 요구사항 분석: 추출 단계에서 원문만으로 확정할 수 없다고 표시한 것(uncertainty)을 위로
+export const NEEDS_REVIEW = "검토 필요";
+export const isNeedsReview = (r) => r.uncertainty?.status === "NEEDS_REVIEW";
+export const EXTRACTION_VIEW = {
+  statusOf: (r) => (isNeedsReview(r) ? NEEDS_REVIEW : "확정"),
+  rank: rankIn([NEEDS_REVIEW, "확정"]),
+  dot: (status) => (status === NEEDS_REVIEW ? TONE_DOT.partial : TONE_DOT.done),
+};
 
 export const GROUP_OPTIONS = [
   { key: "source", label: "출처별" },
@@ -45,7 +59,7 @@ export function countBy(items, keyOf) {
 
 const SEARCH_DELAY_MS = 250;
 
-export function useRequirementFilters(requirements) {
+export function useRequirementFilters(requirements, view = VERIFICATION_VIEW) {
   const [status, setStatus] = useState("all");
   const [type, setType] = useState("all");
   const [groupBy, setGroupBy] = useState("source");
@@ -57,7 +71,7 @@ export function useRequirementFilters(requirements) {
     return () => clearTimeout(id);
   }, [query]);
 
-  const statusCounts = useMemo(() => countBy(requirements, (r) => r.status), [requirements]);
+  const statusCounts = useMemo(() => countBy(requirements, view.statusOf), [requirements, view]);
   const typeCounts = useMemo(
     () => countBy(requirements, (r) => r.requirement_type),
     [requirements]
@@ -66,7 +80,7 @@ export function useRequirementFilters(requirements) {
   const groups = useMemo(() => {
     const q = appliedQuery.trim().toLowerCase();
     const filtered = requirements
-      .filter((r) => status === "all" || r.status === status)
+      .filter((r) => status === "all" || view.statusOf(r) === status)
       .filter((r) => type === "all" || r.requirement_type === type)
       .filter(
         (r) =>
@@ -75,7 +89,10 @@ export function useRequirementFilters(requirements) {
             text?.toLowerCase().includes(q)
           )
       )
-      .sort((a, b) => statusRank(a.status) - statusRank(b.status) || collator.compare(a.id, b.id));
+      .sort(
+        (a, b) =>
+          view.rank(view.statusOf(a)) - view.rank(view.statusOf(b)) || collator.compare(a.id, b.id)
+      );
 
     if (groupBy === "none") return [{ key: "all", label: null, items: filtered }];
 
@@ -92,9 +109,10 @@ export function useRequirementFilters(requirements) {
     return [...byKey.entries()]
       .sort(([a], [b]) => collator.compare(a, b))
       .map(([key, items]) => ({ key, label: key, items }));
-  }, [requirements, status, type, groupBy, appliedQuery]);
+  }, [requirements, view, status, type, groupBy, appliedQuery]);
 
   return {
+    view,
     total: requirements.length,
     shown: groups.reduce((sum, g) => sum + g.items.length, 0),
     status,

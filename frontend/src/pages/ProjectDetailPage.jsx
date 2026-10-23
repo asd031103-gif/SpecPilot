@@ -23,7 +23,13 @@ import PageHero from "../components/PageHero";
 import { Button, Card, StatCard, StatusBadge, ResultTone } from "../components/ui";
 import PipelineStepper from "../components/PipelineStepper";
 import { GroupedRequirementList, RequirementFilterBar } from "../components/RequirementFilters";
-import { useRequirementFilters } from "../hooks/useRequirementFilters";
+import {
+  EXTRACTION_VIEW,
+  NEEDS_REVIEW,
+  TYPE_LABEL,
+  isNeedsReview,
+  useRequirementFilters,
+} from "../hooks/useRequirementFilters";
 import {
   PROJECT_STATUS_LABEL,
   PROJECT_STATUS_TONE,
@@ -80,8 +86,89 @@ function LoadingPanel({ text }) {
   );
 }
 
+function DetailBlock({ label, items, text }) {
+  const list = items?.filter(Boolean) ?? [];
+  if (!list.length && !text) return null;
+  return (
+    <div>
+      <p className="font-semibold text-slate-500">{label}</p>
+      {list.length > 0 ? (
+        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-600">
+          {list.map((item, i) => (
+            <li key={i}>{item}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-1 whitespace-pre-line text-slate-600">{text}</p>
+      )}
+    </div>
+  );
+}
+
+// 요구사항 분석 탭: 코드 판정이 아니라 "기획서에서 무엇을 뽑았는지" 를 보여준다
+function ExtractedRequirement({ req, expanded, onToggle }) {
+  const needsReview = isNeedsReview(req);
+  const questions = req.uncertainty?.clarification_questions ?? [];
+  const translated = req.translated_text && req.translated_text !== req.original_text;
+
+  return (
+    <li className="rounded-xl border border-slate-100 bg-slate-50/70 transition-colors hover:border-slate-200">
+      <button onClick={onToggle} className="flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left">
+        <div className="min-w-0">
+          <span className="text-sm font-medium text-slate-800">
+            <span className="mr-2 font-mono text-[11px] text-slate-400">{req.id}</span>
+            {req.feature}
+          </span>
+          <p className="mt-1 text-xs text-slate-400">
+            {req.condition} → {req.action}
+          </p>
+        </div>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {needsReview && (
+            <span className="rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/15">
+              {NEEDS_REVIEW}
+            </span>
+          )}
+          <span className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-500 ring-1 ring-inset ring-slate-200">
+            {TYPE_LABEL[req.requirement_type] ?? "기타"}
+          </span>
+          <ChevronDown
+            className={`mt-1 h-4 w-4 text-slate-400 transition-transform duration-200 ${
+              expanded ? "rotate-180" : ""
+            }`}
+          />
+        </span>
+      </button>
+
+      {expanded && (
+        <div className="animate-fade-in space-y-3 border-t border-slate-100 px-3 py-3 text-xs leading-relaxed">
+          {needsReview && (
+            <div className="rounded-lg bg-amber-50 p-3 text-amber-800 ring-1 ring-inset ring-amber-600/10">
+              <p className="font-semibold">원문만으로 확정할 수 없어요</p>
+              {req.uncertainty?.reason && <p className="mt-1">{req.uncertainty.reason}</p>}
+              {questions.length > 0 && (
+                <ul className="mt-2 list-disc space-y-0.5 pl-4">
+                  {questions.map((q, i) => (
+                    <li key={i}>{q}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          <DetailBlock label="업무규칙" items={req.business_rules} />
+          <DetailBlock label="예외 상황" items={req.exception_cases} />
+          <DetailBlock label="기대 결과" text={req.expected_result} />
+          <DetailBlock label={`기획서 원문 · ${req.source_location}`} text={req.original_text} />
+          {translated && <DetailBlock label="번역" text={req.translated_text} />}
+        </div>
+      )}
+    </li>
+  );
+}
+
 function RequirementsOverview({ requirementsData }) {
-  const filters = useRequirementFilters(requirementsData.requirements);
+  const filters = useRequirementFilters(requirementsData.requirements, EXTRACTION_VIEW);
+  const [expandedId, setExpandedId] = useState(null);
 
   return (
     <div className="rounded-2xl bg-white shadow-sm shadow-slate-900/[0.03] ring-1 ring-slate-900/[0.06] p-6">
@@ -89,30 +176,22 @@ function RequirementsOverview({ requirementsData }) {
         <h2 className="text-base font-bold text-slate-900">추출된 요구사항</h2>
         <span className="text-sm text-slate-400">{requirementsData.summary.total}개</span>
       </div>
+      <p className="mt-1 text-sm text-slate-500">
+        기획서에서 뽑아낸 요구사항이에요. 항목을 누르면 업무규칙, 예외, 원문을 볼 수 있어요.
+      </p>
       <div className="mt-4">
         <RequirementFilterBar filters={filters} />
       </div>
       <div className="mt-5">
         <GroupedRequirementList
-          groups={filters.groups}
+          filters={filters}
           renderItem={(req) => (
-            <li
+            <ExtractedRequirement
               key={req.id}
-              className="rounded-xl border border-slate-100 bg-slate-50/70 transition-colors hover:border-slate-200 px-3 py-2.5"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-medium text-slate-800">
-                  <span className="mr-2 font-mono text-[11px] text-slate-400">{req.id}</span>
-                  {req.feature}
-                </span>
-                <ResultTone tone={VERIFICATION_STATUS_TONE[req.status] ?? "missing"}>
-                  {req.status}
-                </ResultTone>
-              </div>
-              <p className="mt-1 text-xs text-slate-400">
-                {req.condition} → {req.action}
-              </p>
-            </li>
+              req={req}
+              expanded={expandedId === req.id}
+              onToggle={() => setExpandedId(expandedId === req.id ? null : req.id)}
+            />
           )}
         />
       </div>
@@ -177,7 +256,7 @@ function ComparisonResults({ requirementsData, projectId }) {
 
       <div className="mt-5">
         <GroupedRequirementList
-          groups={filters.groups}
+          filters={filters}
           listClassName="divide-y divide-slate-100"
           renderItem={(req) => {
           const expanded = expandedReqId === req.id;

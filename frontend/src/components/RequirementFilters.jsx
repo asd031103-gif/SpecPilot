@@ -1,12 +1,6 @@
 import { useRef, useState } from "react";
-import { ChevronDown, Search } from "lucide-react";
-import {
-  GROUP_OPTIONS,
-  TYPE_LABEL,
-  countBy,
-  statusDot,
-  statusRank,
-} from "../hooks/useRequirementFilters";
+import { Check, ChevronDown, Search } from "lucide-react";
+import { GROUP_OPTIONS, TYPE_LABEL, countBy } from "../hooks/useRequirementFilters";
 
 function Chip({ active, onClick, label, count, dot }) {
   return (
@@ -25,11 +19,67 @@ function Chip({ active, onClick, label, count, dot }) {
   );
 }
 
+// 브라우저 기본 <select> 대신 쓰는 드롭다운. 프로젝트 목록의 정렬 메뉴와 같은 모양이다.
+function Dropdown({ value, options, onChange }) {
+  const [open, setOpen] = useState(false);
+  const current = options.find((o) => o.value === value) ?? options[0];
+
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 sm:w-auto"
+      >
+        <span className="whitespace-nowrap">{current.label}</span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-300 ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      {open && (
+        <>
+          <button
+            aria-hidden="true"
+            tabIndex={-1}
+            onClick={() => setOpen(false)}
+            className="fixed inset-0 z-10 cursor-default"
+          />
+          <div className="absolute right-0 z-20 mt-2 w-44 origin-top-right animate-modal-in overflow-hidden rounded-xl bg-white p-1 shadow-xl shadow-slate-900/10 ring-1 ring-slate-900/5">
+            {options.map((opt) => (
+              <button
+                key={opt.value}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                  opt.value === value
+                    ? "bg-blue-50 font-medium text-blue-700"
+                    : "text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                <span>
+                  {opt.label}
+                  {opt.count !== undefined && (
+                    <span className="ml-1.5 text-xs text-slate-400">{opt.count}</span>
+                  )}
+                </span>
+                {opt.value === value && <Check className="h-3.5 w-3.5" />}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function RequirementFilterBar({ filters }) {
   // 입력창에는 치는 그대로 보여 주고, 검색에는 한글 조합이 끝난 글자만 넘긴다 ("빔" 같은 중간 글자 제외)
   const [text, setText] = useState(filters.query);
   const composing = useRef(false);
-  const statuses = Object.keys(filters.statusCounts).sort((a, b) => statusRank(a) - statusRank(b));
+  const { view } = filters;
+  const statuses = Object.keys(filters.statusCounts).sort((a, b) => view.rank(a) - view.rank(b));
   const types = Object.keys(filters.typeCounts).filter((t) => TYPE_LABEL[t]);
 
   return (
@@ -48,7 +98,7 @@ export function RequirementFilterBar({ filters }) {
             onClick={() => filters.setStatus(filters.status === s ? "all" : s)}
             label={s}
             count={filters.statusCounts[s]}
-            dot={statusDot(s)}
+            dot={view.dot(s)}
           />
         ))}
       </div>
@@ -74,18 +124,14 @@ export function RequirementFilterBar({ filters }) {
           />
         </div>
 
-        <select
+        <Dropdown
           value={filters.type}
-          onChange={(e) => filters.setType(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600 outline-none transition-colors hover:border-slate-300 focus:border-blue-500"
-        >
-          <option value="all">모든 유형</option>
-          {types.map((t) => (
-            <option key={t} value={t}>
-              {TYPE_LABEL[t]} ({filters.typeCounts[t]})
-            </option>
-          ))}
-        </select>
+          onChange={filters.setType}
+          options={[
+            { value: "all", label: "모든 유형", count: filters.total },
+            ...types.map((t) => ({ value: t, label: TYPE_LABEL[t], count: filters.typeCounts[t] })),
+          ]}
+        />
 
         <div className="flex rounded-xl bg-slate-100 p-1">
           {GROUP_OPTIONS.map((opt) => (
@@ -112,16 +158,16 @@ export function RequirementFilterBar({ filters }) {
   );
 }
 
-function StatusMiniBar({ items }) {
-  const counts = countBy(items, (r) => r.status);
-  const statuses = Object.keys(counts).sort((a, b) => statusRank(a) - statusRank(b));
+function StatusMiniBar({ items, view }) {
+  const counts = countBy(items, view.statusOf);
+  const statuses = Object.keys(counts).sort((a, b) => view.rank(a) - view.rank(b));
   return (
     <span className="ml-auto flex h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-slate-100 sm:w-28">
       {statuses.map((s) => (
         <span
           key={s}
           title={`${s} ${counts[s]}개`}
-          className={statusDot(s)}
+          className={view.dot(s)}
           style={{ width: `${(counts[s] / items.length) * 100}%` }}
         />
       ))}
@@ -130,7 +176,8 @@ function StatusMiniBar({ items }) {
 }
 
 // 묶음마다 접고 펼 수 있는 목록. renderItem 은 <li key=...> 를 돌려준다.
-export function GroupedRequirementList({ groups, renderItem, listClassName = "space-y-2" }) {
+export function GroupedRequirementList({ filters, renderItem, listClassName = "space-y-2" }) {
+  const { groups, view } = filters;
   const [collapsed, setCollapsed] = useState({});
 
   if (groups.every((g) => g.items.length === 0)) {
@@ -167,7 +214,7 @@ export function GroupedRequirementList({ groups, renderItem, listClassName = "sp
               <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
                 {group.items.length}
               </span>
-              <StatusMiniBar items={group.items} />
+              <StatusMiniBar items={group.items} view={view} />
             </button>
             {open && (
               <ul className={`animate-fade-in px-3 pb-3 ${listClassName}`}>
