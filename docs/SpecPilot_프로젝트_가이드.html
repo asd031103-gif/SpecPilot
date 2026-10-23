@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>SpecPilot 프로젝트 가이드</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 18mm; }
+  :root {
+    --ink: #0f172a; --body: #334155; --muted: #64748b; --line: #e2e8f0; --soft: #f8fafc;
+    --blue: #2563eb; --blue-soft: #eff6ff; --navy: #0b1020; --amber: #b45309; --amber-soft: #fffbeb;
+    --green: #047857; --green-soft: #ecfdf5; --rose: #be123c; --rose-soft: #fff1f2;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; font-family: "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: var(--body);
+         font-size: 10pt; line-height: 1.6; word-break: keep-all; }
+  h1, h2, h3, h4 { color: var(--ink); line-height: 1.3; margin: 0; }
+  code, pre, .mono { font-family: Menlo, Consolas, monospace; }
+  code { font-size: 8.6pt; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; color: #0f172a; }
+  p { margin: 0 0 8px; }
+  ul { margin: 0 0 8px; padding-left: 18px; }
+  li { margin: 2px 0; }
+
+  /* 표지 */
+  .cover { height: 263mm; display: flex; flex-direction: column; justify-content: space-between;
+           background: var(--navy); color: #fff; border-radius: 14px; padding: 22mm 18mm; position: relative; overflow: hidden;
+           page-break-after: always; }
+  .cover::before { content: ""; position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,.06) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.06) 1px, transparent 1px);
+    background-size: 40px 40px; }
+  .cover::after { content: ""; position: absolute; width: 420px; height: 420px; right: -120px; top: -120px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(37,99,235,.55), transparent 65%); }
+  .cover > * { position: relative; z-index: 1; }
+  .cover .eyebrow { letter-spacing: .35em; font-size: 9pt; color: #93c5fd; }
+  .cover h1 { color: #fff; font-size: 34pt; margin-top: 14px; letter-spacing: -.5px; }
+  .cover h1 span { color: #60a5fa; }
+  .cover .lead { margin-top: 16px; font-size: 12pt; color: rgba(255,255,255,.72); max-width: 125mm; }
+  .cover .meta { font-size: 9pt; color: rgba(255,255,255,.55); border-top: 1px solid rgba(255,255,255,.15); padding-top: 12px; }
+  .toc { margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; font-size: 10pt; color: rgba(255,255,255,.85); }
+  .toc b { color: #60a5fa; font-weight: 600; margin-right: 8px; }
+
+  /* 본문 */
+  section { margin-bottom: 18px; }
+  .chapter { page-break-before: always; }
+  .keep { page-break-inside: avoid; break-inside: avoid; }
+  .sec-head, h3, h4 { page-break-after: avoid; break-after: avoid; }
+  .flow li { page-break-inside: avoid; }
+  .sec-head { display: flex; align-items: baseline; gap: 10px; border-bottom: 2px solid var(--ink); padding-bottom: 6px; margin-bottom: 12px; }
+  .sec-head .num { font-size: 20pt; font-weight: 700; color: var(--blue); }
+  .sec-head h2 { font-size: 16pt; }
+  .sec-head .en { margin-left: auto; font-size: 8pt; letter-spacing: .25em; color: var(--muted); }
+  h3 { font-size: 11.5pt; margin: 14px 0 6px; }
+  h4 { font-size: 10pt; margin: 10px 0 4px; }
+
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 9pt; page-break-inside: avoid; }
+  th { background: var(--soft); color: var(--ink); text-align: left; font-weight: 600; }
+  th, td { border: 1px solid var(--line); padding: 5px 7px; vertical-align: top; }
+
+  pre { background: var(--navy); color: #e2e8f0; border-radius: 8px; padding: 9px 11px; font-size: 8.4pt; line-height: 1.55;
+        white-space: pre-wrap; margin: 6px 0 10px; page-break-inside: avoid; }
+  pre .c { color: #64748b; }
+  .os { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .os > div > .label { font-size: 8pt; font-weight: 700; color: var(--muted); letter-spacing: .1em; margin-bottom: -2px; }
+
+  .callout { border-radius: 8px; padding: 9px 12px; margin: 8px 0 12px; page-break-inside: avoid; }
+  .callout.info { background: var(--blue-soft); border-left: 4px solid var(--blue); }
+  .callout.warn { background: var(--amber-soft); border-left: 4px solid #f59e0b; }
+  .callout.money { background: var(--rose-soft); border-left: 4px solid var(--rose); }
+  .callout.ok { background: var(--green-soft); border-left: 4px solid #10b981; }
+  .callout b:first-child { color: var(--ink); }
+
+  /* 구조도 */
+  .diagram { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--soft); page-break-inside: avoid; margin: 8px 0 12px; }
+  .row { display: flex; gap: 10px; justify-content: center; align-items: stretch; }
+  .box { flex: 1; border-radius: 8px; padding: 7px 9px; background: #fff; border: 1px solid var(--line); text-align: center; font-size: 8.8pt; }
+  .box b { display: block; color: var(--ink); font-size: 9.5pt; }
+  .box small { color: var(--muted); font-size: 7.8pt; }
+  .box.dark { background: var(--navy); color: #cbd5e1; border-color: var(--navy); }
+  .box.dark b { color: #fff; }
+  .box.blue { background: var(--blue-soft); border-color: #bfdbfe; }
+  .box.green { background: var(--green-soft); border-color: #a7f3d0; }
+  .box.amber { background: var(--amber-soft); border-color: #fde68a; }
+  .arrow { text-align: center; color: var(--muted); font-size: 8pt; margin: 3px 0; }
+  .arrow b { color: var(--blue); font-size: 11pt; }
+
+  /* 단계 카드 */
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0 12px; }
+  .step { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: #fff; page-break-inside: avoid; }
+  .step .n { font-size: 8pt; font-weight: 700; color: var(--blue); letter-spacing: .1em; }
+  .step b { display: block; color: var(--ink); margin: 2px 0 3px; }
+  .step p { font-size: 8.5pt; margin: 0; }
+  .tag { display: inline-block; font-size: 7.5pt; padding: 1px 6px; border-radius: 99px; background: #f1f5f9; color: var(--muted); margin-top: 4px; }
+  .tag.cost { background: var(--rose-soft); color: var(--rose); }
+  .tag.free { background: var(--green-soft); color: var(--green); }
+
+  .flow { counter-reset: f; list-style: none; padding: 0; margin: 6px 0 12px; }
+  .flow li { counter-increment: f; position: relative; padding: 6px 0 6px 30px; border-bottom: 1px dashed var(--line); }
+  .flow li::before { content: counter(f); position: absolute; left: 0; top: 6px; width: 20px; height: 20px; border-radius: 50%;
+                     background: var(--ink); color: #fff; font-size: 8pt; text-align: center; line-height: 20px; font-weight: 700; }
+  .flow li b { color: var(--ink); }
+  .flow li .sub { color: var(--muted); font-size: 8.8pt; display: block; }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .footer-note { font-size: 8pt; color: var(--muted); border-top: 1px solid var(--line); padding-top: 6px; margin-top: 14px; }
+</style>
+</head>
+<body>
+
+<!-- ============ 표지 ============ -->
+<div class="cover">
+  <div>
+    <div class="eyebrow">SPEC · CODE · VERIFY</div>
+    <h1>SpecPilot<br>프로젝트 가이드<span>.</span></h1>
+    <p class="lead">기획서대로 코드가 만들어졌는지 AI로 검증하는 서비스입니다. 전체 구조와 동작 흐름, 그리고 내 컴퓨터에서 직접 띄우는 방법까지 이 문서 하나에 정리했습니다.</p>
+    <div class="toc">
+      <div><b>01</b>SpecPilot이 하는 일</div>
+      <div><b>06</b>구동 방법 (Docker / 직접 실행)</div>
+      <div><b>02</b>시스템 구조</div>
+      <div><b>07</b>환경변수</div>
+      <div><b>03</b>사용자 흐름</div>
+      <div><b>08</b>개발·실험 도구</div>
+      <div><b>04</b>분석 파이프라인과 코드 지도</div>
+      <div><b>09</b>문제 해결과 예외 상황</div>
+      <div><b>05</b>요청 흐름과 데이터 저장</div>
+      <div><b>10</b>비용과 협업 규칙</div>
+    </div>
+  </div>
+  <div class="meta">
+    기준: <code style="background:rgba(255,255,255,.1);color:#fff">specpilot-mvpv0.2.0</code> 브랜치 · 중간발표 통합본 (AI 엔진 = MVP_VER06, v0.3.5) · 2026-10-23<br>
+    저장소: github.com/song12121212/--specpilot
+  </div>
+</div>
+
+<!-- ============ 01 ============ -->
+<section>
+  <div class="sec-head"><span class="num">01</span><h2>SpecPilot이 하는 일</h2><span class="en">OVERVIEW</span></div>
+  <p>기획서와 소스코드를 넣으면, 기획서의 요구사항이 <b>코드에 실제로 구현되어 있는지</b> AI가 하나씩 판정하고, 근거가 되는 코드 위치(파일:줄번호)와 테스트 사양서까지 만들어 줍니다.</p>
+  <div class="diagram">
+    <div class="row">
+      <div class="box"><b>기획서</b><small>PDF · Word · 엑셀 · PPT · MD</small></div>
+      <div class="box"><b>소스코드 폴더</b><small>React 또는 Spring MVC + Thymeleaf</small></div>
+    </div>
+    <div class="arrow"><b>↓</b> SpecPilot</div>
+    <div class="row">
+      <div class="box blue"><b>① 요구사항</b><small>기획서를 검증 가능한 단위로 구조화</small></div>
+      <div class="box blue"><b>② 체크리스트</b><small>요구사항마다 확인할 항목</small></div>
+      <div class="box blue"><b>③ 구현 판정</b><small>구현 · 불일치 · 미구현 후보 등 + 근거 코드</small></div>
+      <div class="box blue"><b>④ 테스트 사양</b><small>엑셀로 내보내기</small></div>
+    </div>
+  </div>
+  <table>
+    <tr><th style="width:22%">판정</th><th>뜻</th></tr>
+    <tr><td><b>구현</b></td><td>항목의 조건·처리·값이 모두 코드에 있고 구체적인 값(숫자, 문자열)도 일치</td></tr>
+    <tr><td><b>부분구현</b></td><td>항목의 일부만 구현 (예: 검증 규칙 두 개 중 하나만 검사)</td></tr>
+    <tr><td><b>불일치</b></td><td>관련 코드는 있지만 조건이나 값이 다름 (예: 기획서는 5회, 코드는 10회)</td></tr>
+    <tr><td><b>미구현 후보</b></td><td>보여준 코드 안에 해당 코드가 없음 (다른 곳에 있을 수 있어서 '후보')</td></tr>
+    <tr><td><b>확인필요</b></td><td>관련 코드는 있지만 보여준 범위만으로 판단할 수 없음</td></tr>
+    <tr><td><b>미판정</b></td><td>아직 판정을 돌리지 않은 요구사항</td></tr>
+  </table>
+</section>
+
+<!-- ============ 02 ============ -->
+<section>
+  <div class="sec-head"><span class="num">02</span><h2>시스템 구조</h2><span class="en">ARCHITECTURE</span></div>
+  <p>서버 세 개와 DB 하나(데이터베이스 두 개)로 이루어져 있습니다.</p>
+  <div class="diagram">
+    <div class="row"><div class="box dark"><b>브라우저 · React 프론트엔드</b><small style="color:#94a3b8">개발 :5173 · Docker :3000 (nginx)</small></div></div>
+    <div class="row" style="margin-top:4px">
+      <div class="arrow" style="flex:1">로그인 · 회원정보 <b>↓</b></div>
+      <div class="arrow" style="flex:1">프로젝트 · 분석 (로그인 토큰 포함) <b>↓</b></div>
+    </div>
+    <div class="row">
+      <div class="box green"><b>Java 백엔드 (Spring Boot)</b><small>:8080 · 회원가입 · 로그인 · 토큰 발급/확인</small></div>
+      <div class="box blue"><b>AI 백엔드 (Python FastAPI)</b><small>:8000 · 프로젝트 · 분석 파이프라인 · 결과 조회</small></div>
+    </div>
+    <div class="arrow">AI 백엔드는 요청마다 Java의 <code>GET /api/auth/validate</code>로 토큰을 확인해 <b>사용자별로 프로젝트를 나눕니다</b></div>
+    <div class="row">
+      <div class="box"><b>PostgreSQL · specpilot</b><small>회원</small></div>
+      <div class="box"><b>PostgreSQL · specpilot_ai</b><small>프로젝트 · 분석 결과</small></div>
+      <div class="box"><b>파일 저장소 (data/)</b><small>기획서 · 코드 · 코드 지도 · LLM 캐시</small></div>
+      <div class="box amber"><b>Anthropic API</b><small>Sonnet: 추출·판정<br>Haiku: 요약·선택</small></div>
+    </div>
+  </div>
+  <table>
+    <tr><th style="width:18%">구성</th><th style="width:16%">폴더</th><th style="width:10%">포트</th><th>기술 · 역할</th></tr>
+    <tr><td>프론트엔드</td><td><code>frontend/</code></td><td>5173</td><td>React 19 + Vite + Tailwind v4. 화면 전체</td></tr>
+    <tr><td>Java 백엔드</td><td><code>backend/</code></td><td>8080</td><td>Spring Boot 3.4 · Java 21. 회원가입, 로그인, 내 정보, 토큰</td></tr>
+    <tr><td>AI 백엔드</td><td><code>ai-backend/</code></td><td>8000</td><td>FastAPI · Python 3.12. 프로젝트, 4단계 분석 파이프라인, 결과 API, 엑셀</td></tr>
+    <tr><td>DB</td><td>-</td><td>5432</td><td>PostgreSQL 16+. <code>specpilot</code>(Java), <code>specpilot_ai</code>(Python)</td></tr>
+  </table>
+  <div class="callout info"><b>Docker로 띄우면</b> 브라우저는 nginx(프론트엔드 컨테이너) 하나만 봅니다. nginx가 <code>/api/*</code>는 Java로, <code>/ai/*</code>는 Python으로 넘기기 때문에 백엔드와 DB 포트는 밖으로 열지 않습니다. AWS 배포 때도 같은 구조를 씁니다.</div>
+</section>
+
+<!-- ============ 03 ============ -->
+<section>
+  <div class="sec-head"><span class="num">03</span><h2>사용자 흐름</h2><span class="en">USER FLOW</span></div>
+  <ol class="flow">
+    <li><b>회원가입 → 로그인</b> <span class="sub">Java 서버가 계정을 저장하고 로그인 토큰을 발급합니다. 이후 모든 프로젝트 요청에 이 토큰이 함께 갑니다.</span></li>
+    <li><b>프로젝트 목록 → "새 프로젝트" → 이름 입력</b> <span class="sub">아직 서버에는 아무것도 만들어지지 않습니다.</span></li>
+    <li><b>기획서와 코드 폴더 올리기 → "프로젝트 생성"</b> <span class="tag free">비용 없음</span>
+      <span class="sub">폴더는 클릭해서 고르거나 끌어다 놓습니다. 브라우저가 <b>코드 파일만 골라</b>(node_modules, 잠금 파일, 이미지 제외) 압축해 보냅니다. 서버는 <code>data/projects/{번호}/</code>에 저장하고 상태를 "업로드됨"으로 둡니다.</span></li>
+    <li><b>요구사항 분석 탭 → "분석 시작"</b> <span class="tag cost">💰 비용 발생</span>
+      <span class="sub">서버가 4단계 파이프라인을 백그라운드에서 돌립니다. 화면은 1.5초마다 진행 상황(예: <code>LOGIN-002-1 처리 중 (12/113)</code>)을 받아 표시합니다. 화면을 닫아도 분석은 계속됩니다.</span></li>
+    <li><b>결과 확인</b> <span class="sub">분석이 끝나면 아래 탭에서 결과를 봅니다.</span></li>
+  </ol>
+  <table>
+    <tr><th style="width:18%">탭</th><th>보이는 것</th></tr>
+    <tr><td><b>대시보드</b></td><td>진행 단계, 구현 상태 분포 막대(구현 몇 %, 불일치 몇 % …), 요구사항 수, 누적 LLM 비용</td></tr>
+    <tr><td><b>요구사항 분석</b></td><td>기획서에서 <b>뽑아낸 내용</b>. 유형 배지(화면·기능·업무규칙·예외), <b>검토 필요</b> 표시(원문만으로 확정 불가). 누르면 기획자에게 물어볼 <b>확인 질문</b>, 업무규칙, 예외, 원문이 펼쳐집니다.</td></tr>
+    <tr><td><b>코드 분석</b></td><td><b>코드 지도</b>. 라우트별 화면 목록과, 화면마다 가드·컴포넌트·의존 코드·서버 코드·CSS가 어떻게 이어지는지 보입니다. 노드를 누르면 원문이 열립니다. <b>분석 전에도 바로 볼 수 있고</b>(비용 없음), 분석 후에는 AI 요약이 함께 나옵니다. 지원하지 않는 코드면 여기서 미리 알려 줍니다.</td></tr>
+    <tr><td><b>검증 결과</b></td><td><b>코드 판정</b>. 문제가 큰 것부터 정렬되고 상태 칩·검색·<b>출처별/화면별</b> 묶음으로 거를 수 있습니다. 펼치면 맨 위에 <b>AI가 본 코드</b>(고른 화면 › 고른 코드 › 함께 본 코드)가 한 줄로 나오고, "자세히"에서 고른 이유와 코드 원문을 봅니다. 그 아래 항목별 판정 이유와 <b>근거 코드(파일:줄번호)</b>가 있습니다.</td></tr>
+    <tr><td><b>테스트 케이스</b></td><td>자동 생성된 테스트 사양(사전조건·입력·절차·기대 결과), <b>엑셀로 내보내기</b></td></tr>
+    <tr><td><b>설정</b></td><td>프로젝트 이름 변경, 프로젝트 삭제</td></tr>
+  </table>
+
+</section>
+
+<!-- ============ 04 ============ -->
+<section class="chapter">
+  <div class="sec-head"><span class="num">04</span><h2>분석 파이프라인과 코드 지도</h2><span class="en">PIPELINE</span></div>
+  <p>"분석 시작"을 누르면 <code>ai-backend/specpilot/pipeline/runner.py</code>가 아래 4단계를 순서대로 돌립니다.</p>
+  <div class="steps">
+    <div class="step"><div class="n">STEP 1</div><b>요구사항 추출</b><p>기획서를 슬라이드·페이지 단위로 나눠 요구사항으로 구조화. 기능·조건·처리·업무규칙·예외·유형·출처·검토 필요 여부.</p><span class="tag">Sonnet · 응답 재사용</span></div>
+    <div class="step"><div class="n">STEP 2</div><b>체크리스트</b><p>요구사항마다 코드에서 확인할 항목(정상·오류·화면 이동 등)을 만듭니다.</p><span class="tag">Sonnet · 응답 재사용</span></div>
+    <div class="step"><div class="n">STEP 3</div><b>코드 비교 판정</b><p>코드 지도로 관련 화면·컴포넌트를 고르고, 의존 코드를 붙여 항목 8개씩 묶어 판정합니다.</p><span class="tag">Haiku 선택 · Sonnet 판정</span></div>
+    <div class="step"><div class="n">STEP 4</div><b>테스트 생성</b><p>판정 결과를 바탕으로 테스트 케이스를 만듭니다.</p><span class="tag">Sonnet</span></div>
+  </div>
+
+  <h3>STEP 3 자세히 — 계층형 코드 지도 (specpilot/codemap)</h3>
+  <p>코드 전체를 AI에 넣을 수 없으므로, 요구사항마다 <b>봐야 할 코드만 골라</b> 보냅니다. 예전의 키워드 검색 방식을 대체한 방식입니다.</p>
+  <div class="diagram">
+    <div class="row">
+      <div class="box"><b>1. 지도 만들기</b><small>tree-sitter로 코드를 읽어<br>라우트 → 화면 → 컴포넌트 → 의존<br>(API · 서비스 · DTO · 설정 · CSS)</small></div>
+      <div class="box"><b>2. 요약</b><small>Haiku가 화면·컴포넌트를 요약<br>파일이 그대로면 저장본 재사용</small></div>
+      <div class="box"><b>3. 고르기</b><small>요구사항마다 Haiku가<br>화면 → 컴포넌트를 고르고<br>이유를 남김 (code_selection)</small></div>
+      <div class="box"><b>4. 맥락 붙이기</b><small>고른 코드 + 의존 코드 2단계<br>+ 화면이 쓰는 CSS<br>(최대 약 12,000토큰)</small></div>
+      <div class="box blue"><b>5. 판정</b><small>Sonnet이 항목 8개씩 판정<br>근거 줄은 반드시 검증</small></div>
+    </div>
+  </div>
+  <table>
+    <tr><th style="width:32%">안전장치</th><th>동작</th></tr>
+    <tr><td>가짜 근거 차단 (<code>grounding.py</code>)</td><td>AI가 보여주지 않은 코드 줄을 근거로 대면 그 근거를 버리고 판정을 <b>확인필요</b>로 낮춥니다.</td></tr>
+    <tr><td>화면을 못 찾은 경우</td><td>판정 AI를 부르지 않고 바로 <b>확인필요</b> (비용 절약)</td></tr>
+    <tr><td>판정 하나가 실패</td><td>전체가 멈추지 않고 그 항목만 <b>확인필요</b>로 남습니다.</td></tr>
+    <tr><td>금지 요구사항 (<code>related.py</code>)</td><td>"~하면 안 된다"를 판정할 때 관련 요구사항도 함께 보냅니다.</td></tr>
+    <tr><td>기획서 화면 이름 (<code>spec_screens.py</code>)</td><td><code>LOGIN-001 = 로그인</code> 같은 화면 이름표를 화면 고르기·판정에 함께 넣습니다 (설정 시).</td></tr>
+  </table>
+  <div class="callout warn"><b>지원하는 코드</b> — 코드 지도는 <b>React(react-router · Next.js)</b>와 <b>Spring MVC + Thymeleaf</b>만 지원합니다. 그 밖의 코드(Vue, Django 등)는 STEP 3에서 "코드에서 화면을 찾지 못했습니다" 오류가 납니다. 코드 지도는 <b>화면에서 출발</b>하기 때문에, <b>화면 없이 REST API만 있는 Java 서버</b>도 지원하지 않습니다. 이런 서버는 React 화면 코드와 한 폴더에 넣어 올리면 화면 → API 호출 → 서버 코드로 이어집니다.</div>
+  <div class="callout ok"><b>측정 결과 (mvp3 기록, docs/CHANGELOG.md)</b> — 판정에 필요한 정답 코드를 보여주는 비율(상한): React 83% → <b>97%</b>, Spring 80% → <b>99%</b>. 판정 정확도: 블라인드 세트 <b>18/20</b>, 진환 정답 세트 <b>19/19</b>.</div>
+  <p>모든 AI 호출은 <code>llm/client.py</code>의 <code>call_llm()</code> 하나를 거칩니다. 단계별 모델·토큰·thinking 설정은 <code>config.py</code>의 <code>STAGE_CONFIG</code> 표 한 곳에서 정합니다. 지시문은 <code>ai-backend/prompts/*.md</code>에 있어서 <b>코드를 고치지 않고 프롬프트만 바꿔</b> 실험할 수 있습니다.</p>
+</section>
+
+<!-- ============ 05 ============ -->
+<section class="keep">
+  <div class="sec-head"><span class="num">05</span><h2>요청 흐름과 데이터 저장</h2><span class="en">REQUESTS · STORAGE</span></div>
+  <h3>화면 동작별로 서버에 가는 요청</h3>
+  <table>
+    <tr><th style="width:13%">동작</th><th style="width:40%">요청</th><th>서버에서 일어나는 일</th></tr>
+    <tr><td>로그인</td><td>브라우저 → Java <code>POST /api/auth/login</code></td><td>회원 DB 확인 → 토큰 발급 → 브라우저에 저장</td></tr>
+    <tr><td>프로젝트 생성</td><td>브라우저 → AI <code>POST /projects</code><br>(기획서 + code.zip + 토큰)</td><td>AI가 Java <code>GET /api/auth/validate</code>로 사용자 확인 → <code>data/projects/{id}/</code>에 저장 → DB에 프로젝트 생성 (created)</td></tr>
+    <tr><td>분석 시작</td><td>브라우저 → AI <code>POST /projects/{id}/run</code></td><td>백그라운드로 4단계 실행 (running) → 끝나면 결과를 DB에 저장 (done)</td></tr>
+    <tr><td>진행 확인</td><td><code>GET /projects/{id}</code> (1.5초마다)</td><td>현재 단계·진행 수·메시지를 돌려줌</td></tr>
+    <tr><td>결과 보기</td><td><code>GET /projects/{id}/requirements</code><br><code>GET /projects/{id}/test-cases</code></td><td>요구사항·판정·체크리스트, 테스트 케이스</td></tr>
+    <tr><td>근거 코드</td><td><code>GET /projects/{id}/requirements/{요구사항ID}/evidence</code></td><td>근거 위치의 실제 코드 조각(앞뒤 3줄 포함)</td></tr>
+    <tr><td>엑셀</td><td><code>GET /projects/{id}/export/test-spec.xlsx</code></td><td>테스트 사양서·구현 현황 엑셀 파일</td></tr>
+    <tr><td>코드 지도</td><td><code>GET /projects/{id}/codemap</code></td><td>코드 분석 탭. AI 없이 만든 트리(분석 후엔 요약 포함), 화면별로 판정 AI가 보게 될 코드</td></tr>
+    <tr><td>코드 원문</td><td><code>GET /projects/{id}/source?file=…</code></td><td>코드 지도 노드의 원문. 업로드한 코드 파일만 열 수 있음</td></tr>
+    <tr><td>이름 변경·삭제</td><td><code>PATCH</code> / <code>DELETE /projects/{id}</code></td><td>본인 프로젝트만 가능</td></tr>
+  </table>
+  <p>전체 명세는 <code>ai-backend/docs/api.md</code>, 서버를 켠 상태에서는 <code>http://localhost:8000/docs</code>에서 직접 눌러 볼 수 있습니다.</p>
+  <h3>데이터가 저장되는 곳</h3>
+  <table>
+    <tr><th style="width:34%">위치</th><th>내용</th><th style="width:14%">git</th></tr>
+    <tr><td>PostgreSQL <code>specpilot</code></td><td>회원 (Java)</td><td>-</td></tr>
+    <tr><td>PostgreSQL <code>specpilot_ai</code></td><td>프로젝트, 요구사항, 체크리스트, 판정·근거, 고른 화면 이유, 테스트 케이스, LLM 호출 비용</td><td>-</td></tr>
+    <tr><td><code>ai-backend/data/projects/{id}/</code></td><td>업로드한 기획서, 코드 ZIP, 압축을 푼 코드</td><td>제외</td></tr>
+    <tr><td><code>ai-backend/output/codemap/</code></td><td>코드 지도와 요약 저장본 (파일 해시가 같으면 재사용)</td><td>제외</td></tr>
+    <tr><td><code>ai-backend/data/llm_cache/</code></td><td>AI 응답 재사용 캐시 (추출·체크리스트·요약·선택)</td><td>제외</td></tr>
+    <tr><td><code>ai-backend/.env</code></td><td>API 키, DB 비밀번호</td><td><b>절대 제외</b></td></tr>
+  </table>
+  <div class="callout info"><b>DB 크기 걱정은 없습니다.</b> 파일은 DB가 아니라 폴더에 저장되고, DB에는 경로와 분석 결과만 들어갑니다. 요구사항 117개짜리 프로젝트도 테이블 전체가 1MB 안팎입니다.</div>
+</section>
+
+<!-- ============ 06 ============ -->
+<section class="chapter">
+  <div class="sec-head"><span class="num">06</span><h2>구동 방법</h2><span class="en">HOW TO RUN</span></div>
+  <p>두 가지 방법이 있습니다. <b>처음 써 보는 사람은 A(Docker)</b>, 코드를 고치며 개발할 때는 <b>B(직접 실행)</b>를 씁니다. 어느 방법이든 Mac과 Windows 모두 됩니다.</p>
+
+  <h3>공통: 코드 받기 + API 키</h3>
+  <pre>git clone https://github.com/song12121212/--specpilot.git
+cd --specpilot
+git switch specpilot-mvpv0.2.0     <span class="c"># 중간발표 통합본 (화면 개편 + mvp3 AI 엔진)</span></pre>
+  <div class="os">
+    <div><div class="label">MAC</div><pre>cp ai-backend/.env.example ai-backend/.env</pre></div>
+    <div><div class="label">WINDOWS (POWERSHELL)</div><pre>copy ai-backend\.env.example ai-backend\.env</pre></div>
+  </div>
+  <p><code>ai-backend/.env</code>를 열어 <b>본인의</b> <code>ANTHROPIC_API_KEY</code>를 넣습니다. 키는 console.anthropic.com에서 각자 발급하며, 남에게 공유하거나 git에 올리지 않습니다.</p>
+
+  <h3>A. Docker로 한 번에 실행 (추천)</h3>
+  <p>준비물은 <b>Docker Desktop</b> 하나뿐입니다. Java·Python·PostgreSQL을 설치할 필요가 없습니다.</p>
+  <pre>docker compose up --build          <span class="c"># 저장소 루트에서. 처음엔 이미지 빌드로 몇 분 걸림</span></pre>
+  <p>브라우저에서 <b>http://localhost:3000</b> 을 엽니다. DB(계정 postgres/postgres, DB 두 개 자동 생성), Java, Python, 프론트엔드가 모두 컨테이너로 뜹니다.</p>
+  <table>
+    <tr><th style="width:38%">하고 싶은 것</th><th>명령</th></tr>
+    <tr><td>끄기</td><td><code>Ctrl+C</code> 또는 <code>docker compose down</code></td></tr>
+    <tr><td>데이터까지 완전히 지우기</td><td><code>docker compose down -v</code></td></tr>
+    <tr><td>3000 포트가 이미 쓰일 때</td><td>Mac <code>WEB_PORT=8081 docker compose up --build</code><br>Windows <code>$env:WEB_PORT=8081; docker compose up --build</code></td></tr>
+    <tr><td>코드를 바꾼 뒤 다시 띄우기</td><td><code>docker compose up --build</code></td></tr>
+  </table>
+
+  <h3>B. 직접 실행 (개발용) — 터미널 3개</h3>
+  <h4>준비물</h4>
+  <p>Java 21 · Node.js 20 이상 · Python 3.12 · PostgreSQL 16 이상</p>
+  <h4>B-1. DB 만들기 (처음 한 번)</h4>
+  <pre>createdb -U postgres specpilot        <span class="c"># Java 백엔드용 (회원)</span>
+createdb -U postgres specpilot_ai     <span class="c"># AI 백엔드용 (프로젝트·분석)</span></pre>
+  <p>Windows는 pgAdmin으로 만들어도 됩니다. 테이블은 서버가 처음 뜰 때 자동으로 만들어지고, 새 버전에서 생긴 열도 자동으로 추가됩니다.</p>
+  <h4>B-2. DB 비밀번호가 <code>postgres</code>가 아니라면</h4>
+  <ul>
+    <li>AI 백엔드: <code>ai-backend/.env</code>에 <code>DB_PASSWORD=내비밀번호</code> 한 줄 추가</li>
+    <li>Java 백엔드: 실행할 때 환경변수로 넘김 (아래 B-3)</li>
+  </ul>
+</section>
+
+<section>
+  <h4>B-3. Java 백엔드 — 터미널 ①</h4>
+  <div class="os">
+    <div><div class="label">MAC</div><pre>cd backend
+DB_PASSWORD=내비밀번호 ./gradlew bootRun</pre></div>
+    <div><div class="label">WINDOWS (POWERSHELL)</div><pre>cd backend
+$env:DB_PASSWORD="내비밀번호"; .\gradlew.bat bootRun</pre></div>
+  </div>
+  <p>비밀번호가 <code>postgres</code>면 <code>DB_PASSWORD</code> 부분은 빼도 됩니다. <code>Started BackendApplication</code>이 보이면 성공입니다.</p>
+
+  <h4>B-4. AI 백엔드 — 터미널 ②</h4>
+  <div class="os">
+    <div><div class="label">MAC</div><pre>cd ai-backend
+python3 -m venv .venv          <span class="c"># 처음 한 번</span>
+source .venv/bin/activate
+pip install -r requirements.txt  <span class="c"># 처음 + 바뀔 때</span>
+uvicorn specpilot.api.main:app --reload</pre></div>
+    <div><div class="label">WINDOWS (POWERSHELL)</div><pre>cd ai-backend
+python -m venv .venv           <span class="c"># 처음 한 번</span>
+.venv\Scripts\activate
+pip install -r requirements.txt  <span class="c"># 처음 + 바뀔 때</span>
+uvicorn specpilot.api.main:app --reload</pre></div>
+  </div>
+  <p><code>http://localhost:8000/docs</code>에서 API를 직접 눌러 볼 수 있습니다. 예전 SQLite 데이터가 있다면 <code>python scripts/migrate_sqlite_to_postgres.py</code>로 한 번 옮깁니다.</p>
+
+  <h4>B-5. 프론트엔드 — 터미널 ③</h4>
+  <pre>cd frontend
+npm install        <span class="c"># 처음 + package.json 이 바뀔 때</span>
+npm run dev</pre>
+  <p>브라우저에서 <b>http://localhost:5173</b> 을 엽니다. 저장하면 화면과 AI 서버에 바로 반영됩니다(Java는 다시 실행 필요).</p>
+  <div class="callout warn"><b>켜는 순서</b> — DB → Java(8080) → AI(8000) → 프론트엔드(5173). AI 백엔드는 로그인 토큰을 Java에 확인하므로 <b>Java가 꺼져 있으면 프로젝트 화면이 동작하지 않습니다.</b></div>
+  <div class="callout info"><b>정상 동작 확인</b> — <code>cd ai-backend &amp;&amp; pytest -q</code> → <b>79 passed</b>가 나오면 AI 쪽 설치가 끝난 것입니다 (가짜 AI로 돌아 비용 없음). ThinkTree 샘플 데이터(<code>data/thinktree/projects/*</code>, <code>output/result.json</code>)가 없으면 일부 테스트는 건너뜁니다. 이 데이터는 기업 자료라 git에 없으니 팀 내부로 받으세요.</div>
+</section>
+
+<!-- ============ 07 ============ -->
+<section class="chapter">
+  <div class="sec-head"><span class="num">07</span><h2>환경변수</h2><span class="en">CONFIGURATION</span></div>
+  <p>기본값으로 로컬에서 바로 돌게 되어 있고, 다른 환경(Docker, AWS)에서는 아래 값만 바꿉니다. AI 백엔드는 <code>ai-backend/.env</code>에서 읽습니다.</p>
+  <table>
+    <tr><th style="width:27%">변수</th><th style="width:16%">사용처</th><th style="width:27%">기본값</th><th>설명</th></tr>
+    <tr><td><code>ANTHROPIC_API_KEY</code></td><td>AI</td><td>(없음)</td><td><b>필수.</b> 각자 발급</td></tr>
+    <tr><td><code>DB_PASSWORD</code> / <code>DB_USERNAME</code></td><td>Java · AI</td><td>postgres / postgres</td><td>PostgreSQL 계정</td></tr>
+    <tr><td><code>DB_URL</code></td><td>Java</td><td>jdbc:postgresql://localhost:5432/specpilot</td><td>DB 주소를 통째로 바꿀 때</td></tr>
+    <tr><td><code>DATABASE_URL</code></td><td>AI</td><td>postgresql+psycopg://…/specpilot_ai</td><td>DB 주소를 통째로 바꿀 때</td></tr>
+    <tr><td><code>JAVA_AUTH_URL</code></td><td>AI</td><td>http://localhost:8080</td><td>토큰 확인용 Java 주소</td></tr>
+    <tr><td><code>CORS_ORIGINS</code></td><td>AI</td><td>localhost:5173 등</td><td>브라우저 직접 호출 허용 주소</td></tr>
+    <tr><td><code>SPECPILOT_MODEL</code></td><td>AI</td><td>claude-sonnet-5</td><td>추출·판정 모델</td></tr>
+    <tr><td><code>SPECPILOT_CHEAP_MODEL</code></td><td>AI</td><td>claude-haiku-4-5</td><td>코드 요약·화면 선택 모델</td></tr>
+    <tr><td><code>SPECPILOT_CONTEXT_TOKEN_CAP</code></td><td>AI</td><td>12000</td><td>판정 한 번에 보여줄 코드 상한</td></tr>
+    <tr><td><code>SPECPILOT_CONTEXT_DEP_DEPTH</code></td><td>AI</td><td>2</td><td>의존 코드를 몇 단계까지 붙일지</td></tr>
+    <tr><td><code>SPECPILOT_VERIFY_BATCH_SIZE</code></td><td>AI</td><td>8</td><td>판정 한 번에 묶을 항목 수</td></tr>
+    <tr><td><code>SPECPILOT_RESULT_CACHE</code></td><td>AI</td><td>1</td><td>0이면 AI 응답 재사용 끔</td></tr>
+    <tr><td><code>SPECPILOT_CODEMAP_DIR</code></td><td>AI</td><td>ai-backend/output/codemap</td><td>코드 지도 저장 위치 (Docker는 /data/codemap)</td></tr>
+    <tr><td><code>VITE_API_URL</code> / <code>VITE_AI_API_URL</code></td><td>프론트 빌드</td><td>localhost:8080 / localhost:8000</td><td>Docker에서는 빈 값 / <code>/ai</code> (같은 도메인)</td></tr>
+  </table>
+</section>
+
+<!-- ============ 08 ============ -->
+<section class="chapter">
+  <div class="sec-head"><span class="num">08</span><h2>개발·실험 도구</h2><span class="en">TOOLS</span></div>
+  <p>화면 없이 터미널에서 파이프라인을 돌리고 채점할 수 있습니다. 프롬프트를 고칠 때는 이 경로로 실험하고, 결과가 좋으면 화면에서 씁니다. 모두 <code>ai-backend/</code>에서 실행합니다.</p>
+  <table>
+    <tr><th style="width:42%">명령</th><th>하는 일</th><th style="width:11%">비용</th></tr>
+    <tr><td><code>python scripts/run_pipeline.py --stage1 --spec 기획서.pptx</code></td><td>1단계(추출·체크리스트)만 실행</td><td>유료</td></tr>
+    <tr><td><code>python scripts/run_pipeline.py --stages verify --load output --out output/exp1 --only LOGIN-002-C</code></td><td>같은 입력으로 판정만 실험 (요구사항 일부만)</td><td>유료</td></tr>
+    <tr><td><code>python scripts/score_run.py output/exp1/result.json</code></td><td>판정 정확도 + 근거 파일 적중률 채점</td><td>무료</td></tr>
+    <tr><td><code>python scripts/eval_codemap.py</code></td><td>코드 지도가 정답 코드를 고르는지 측정</td><td>무료</td></tr>
+    <tr><td><code>python scripts/eval_stage1.py --result output/result.json</code></td><td>1단계 결과를 정답과 비교</td><td>무료</td></tr>
+    <tr><td><code>python scripts/import_result.py --owner-id … --name … --result … --spec … --code …</code></td><td>터미널 결과를 DB 프로젝트로 가져와 화면에서 보기</td><td>무료</td></tr>
+    <tr><td><code>pytest -q</code></td><td>전체 테스트 (가짜 AI)</td><td>무료</td></tr>
+  </table>
+  <p>자세한 실험 방법은 <code>ai-backend/README.md</code>, <code>ai-backend/sample/thinktree/README.md</code>, 변경·실험 기록은 <code>ai-backend/docs/CHANGELOG.md</code>와 <code>decisions.md</code>에 있습니다.</p>
+</section>
+
+<!-- ============ 09 ============ -->
+<section class="chapter">
+  <div class="sec-head"><span class="num">09</span><h2>문제 해결과 예외 상황</h2><span class="en">TROUBLESHOOTING</span></div>
+  <h3>자주 막히는 곳</h3>
+  <table>
+    <tr><th style="width:36%">증상</th><th>원인과 해결</th></tr>
+    <tr><td>화면에 <code>Failed to fetch</code></td><td>백엔드가 꺼져 있습니다. 로그인 쪽은 8080, 프로젝트 쪽은 8000이 켜져 있는지 확인하세요.</td></tr>
+    <tr><td><code>password authentication failed for user "postgres"</code></td><td>DB 비밀번호가 다릅니다. B-2처럼 <code>DB_PASSWORD</code>를 넘기세요.</td></tr>
+    <tr><td><code>database "specpilot_ai" does not exist</code></td><td>B-1의 <code>createdb</code>를 실행하지 않았습니다.</td></tr>
+    <tr><td><code>Port 5173 is already in use</code></td><td>다른 Vite 프로젝트가 켜져 있습니다. 그쪽을 끄세요 (CORS가 5173 기준이라 포트를 바꾸지 않는 편이 좋습니다).</td></tr>
+    <tr><td>분석이 바로 실패</td><td><code>ai-backend/.env</code>의 <code>ANTHROPIC_API_KEY</code>가 비어 있는지 확인하세요.</td></tr>
+    <tr><td><code>ModuleNotFoundError: tree_sitter</code> 등</td><td>새 버전에서 패키지가 추가됐습니다. <code>pip install -r requirements.txt</code>를 다시 실행하세요.</td></tr>
+    <tr><td>Mac에서 <code>./gradlew: Permission denied</code></td><td><code>chmod +x gradlew</code></td></tr>
+  </table>
+  <h3>이런 경우엔 이렇게 됩니다</h3>
+  <table>
+    <tr><th style="width:36%">상황</th><th>결과</th></tr>
+    <tr><td>지원하지 않는 코드를 올림 (Vue, Django 등)</td><td>STEP 3에서 "코드에서 화면을 찾지 못했습니다" 오류 → 프로젝트 "오류" 상태. <b>추출·체크리스트 비용은 이미 쓴 뒤</b>라는 점에 주의하세요. <b>분석 전에 코드 분석 탭을 열어 보면</b> 지원 여부를 미리 확인할 수 있습니다.</td></tr>
+    <tr><td>분석 중 오류 (네트워크, API 키 등)</td><td>"오류" 상태와 메시지 + "다시 시도" 버튼. 다시 시도하면 STEP 1·2는 저장된 응답을 재사용해 거의 무료입니다.</td></tr>
+    <tr><td>분석 중에 다시 실행</td><td>"이미 실행 중입니다"로 막힙니다.</td></tr>
+    <tr><td>화면을 닫았다 다시 열기</td><td>분석은 서버에서 계속되고, 다시 열면 진행 상황이 그대로 보입니다. 단 <b>서버가 재시작되면 진행 중인 분석은 끊깁니다.</b></td></tr>
+    <tr><td>판정 때 맞는 화면을 못 찾음</td><td>판정 AI를 부르지 않고 "확인필요". 검증 결과 탭에 노란 안내가 나오고, 화면별 묶음에서는 "(화면 못 찾음)"에 모입니다.</td></tr>
+    <tr><td>기획서의 화면 그림(목업) 슬라이드</td><td>단순 화면 라벨은 요구사항으로 뽑지 않습니다. 같은 내용이 설명 슬라이드에 있으면 그쪽에서 추출됩니다.</td></tr>
+  </table>
+</section>
+
+<!-- ============ 10 ============ -->
+<section class="chapter">
+  <div class="sec-head"><span class="num">10</span><h2>비용과 협업 규칙</h2><span class="en">COST · TEAM</span></div>
+  <div class="callout money"><b>돈이 드는 순간은 두 가지뿐입니다.</b> ① 화면에서 <b>"분석 시작"</b>을 누르거나 터미널에서 유료 스크립트를 돌릴 때 (Anthropic API), ② 나중에 AWS 리소스를 만들 때. 프로젝트 생성, 결과 조회, 테스트(<code>pytest</code>), 채점·측정 스크립트는 무료입니다.</div>
+  <table>
+    <tr><th style="width:36%">비용 절약 장치</th><th>효과</th></tr>
+    <tr><td>응답 재사용 (<code>data/llm_cache/</code>)</td><td>같은 입력으로 다시 돌리면 추출·체크리스트·요약·선택이 $0. 프롬프트를 한 글자라도 바꾸면 자동으로 새로 호출</td></tr>
+    <tr><td>지시문 프롬프트 캐시</td><td>두 번째 호출부터 지시문 입력 단가 10%</td></tr>
+    <tr><td>코드 요약 저장본</td><td>파일이 바뀌지 않으면 다시 요약하지 않음</td></tr>
+    <tr><td>판정 묶음 처리</td><td>항목 8개씩 한 번에 판정해 코드 블록을 반복해서 보내지 않음</td></tr>
+  </table>
+  <p>참고 실측(mvp3): 요구사항 113개 기획서의 1단계(추출+체크리스트) 약 <b>$0.85</b>, 재실행 $0. 결과 JSON의 <code>usage</code>와 화면의 "LLM 호출 비용"에서 단계별·요구사항별 비용을 확인할 수 있습니다.</p>
+
+  <h3>협업 규칙</h3>
+  <ul>
+    <li><b>올리지 않는 것</b>: <code>.env</code>(API 키·비밀번호), 기업 자료(<code>data/</code>), 실행 결과(<code>output/</code>). 모두 <code>.gitignore</code>에 들어 있습니다.</li>
+    <li><b>API 키는 각자 발급</b>합니다. 남의 키를 쓰면 그 사람 계정으로 요금이 나갑니다.</li>
+    <li><b>AI 호출은 <code>call_llm()</code>만</b> 씁니다. <code>anthropic</code>을 직접 import하지 않습니다.</li>
+    <li><b>판정 기준은 <code>prompts/verify.md</code></b>에서 고치고, <code>score_run.py</code>로 채점해 전후를 비교합니다.</li>
+    <li><b>브랜치</b>: <code>specpilot-mvpv0.2.0</code> = 중간발표 통합본 (<code>specpilot-mvpv0.1.0</code> 위에 화면 개편, Docker·PostgreSQL, mvp3 AI 엔진, 코드 지도 화면을 합친 버전). <code>frontend</code>는 화면 개편까지만 들어 있는 중간 브랜치입니다. 새 작업은 새 브랜치에서 하고 PR로 합칩니다.</li>
+    <li>Mac/Windows 줄바꿈 문제는 <code>.gitattributes</code>가 막아 줍니다 (<code>gradlew</code>는 LF 유지).</li>
+  </ul>
+  <div class="footer-note">이 문서는 저장소의 README.md, ai-backend/README.md, docs/CHANGELOG.md를 바탕으로 정리했습니다. 내용이 달라지면 그 문서들이 우선합니다.</div>
+</section>
+
+</body>
+</html>
