@@ -12,7 +12,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Card } from "./ui";
-import { getCodemap, getSource } from "../api/analysis";
+import SourceView from "./SourceView";
+import { getCodemap } from "../api/analysis";
+import { REASON_LABEL, SERVER_ROLES, roleLabel, roleRank } from "../data/codemap";
 
 const ROUTER_LABEL = {
   "react-router": "React Router",
@@ -21,74 +23,6 @@ const ROUTER_LABEL = {
   folder: "React (폴더 규칙)",
   "spring-mvc": "Spring MVC + Thymeleaf",
 };
-
-// codemap 노드 role (specpilot/codemap/indexer.py · spring_indexer.py)
-const ROLE_LABEL = {
-  page: "화면",
-  component: "컴포넌트",
-  guard: "가드",
-  layout: "레이아웃",
-  hook: "훅",
-  api: "API 호출",
-  store: "상태",
-  util: "유틸",
-  server_route: "서버 라우트",
-  server_logic: "서버 로직",
-  controller: "컨트롤러",
-  service: "서비스",
-  repository: "레포지토리",
-  dto: "DTO",
-  domain: "도메인",
-  config: "설정",
-  style: "CSS",
-  header: "파일 상단",
-};
-const ROLE_ORDER = Object.keys(ROLE_LABEL);
-const roleLabel = (role) => ROLE_LABEL[role] ?? role;
-const roleRank = (role) => (ROLE_ORDER.includes(role) ? ROLE_ORDER.indexOf(role) : ROLE_ORDER.length);
-
-// 의존 코드가 붙은 이유 (codemap/context.py 의 ContextItem.reason)
-const REASON_LABEL = {
-  dep: "의존",
-  same_file: "같은 파일",
-  provider: "Provider",
-  server: "서버 연결",
-  style: "CSS",
-};
-const SERVER_ROLES = new Set(["server_route", "server_logic", "controller", "service", "repository", "dto", "domain", "config"]);
-
-function SourceView({ projectId, node }) {
-  const [source, setSource] = useState(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    getSource(projectId, { file: node.file, start: node.start_line, end: node.end_line })
-      .then(setSource)
-      .catch((err) => setError(err.message));
-  }, [projectId, node.file, node.start_line, node.end_line]);
-
-  if (error) return <p className="px-3 pb-3 text-xs text-rose-500">{error}</p>;
-  if (!source) {
-    return (
-      <p className="flex items-center gap-2 px-3 pb-3 text-xs text-slate-400">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" /> 코드를 불러오는 중...
-      </p>
-    );
-  }
-  return (
-    <div className="mx-3 mb-3 max-h-80 overflow-auto rounded-xl bg-[#0b1020] p-3 font-mono text-[11px] leading-5 text-slate-100 ring-1 ring-white/5">
-      {source.lines.map((line) => (
-        <div key={line.line} className="whitespace-pre">
-          <span className="mr-3 inline-block w-8 select-none text-right text-slate-500">{line.line}</span>
-          {line.text}
-        </div>
-      ))}
-      {source.end_line < node.end_line && (
-        <p className="mt-2 text-slate-500">… {node.end_line - source.end_line}줄 더 있음</p>
-      )}
-    </div>
-  );
-}
 
 function NodeRow({ projectId, node, item }) {
   const [open, setOpen] = useState(false);
@@ -226,7 +160,8 @@ function ScreenDetail({ projectId, data, screen }) {
   );
 }
 
-export default function CodeMapView({ projectId }) {
+// initialScreenId: 검증 결과 탭의 "코드 분석 탭에서 보기" 로 들어오면 그 화면을 먼저 연다
+export default function CodeMapView({ projectId, initialScreenId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -236,10 +171,12 @@ export default function CodeMapView({ projectId }) {
     getCodemap(projectId)
       .then((res) => {
         setData(res);
-        if (res.supported && res.screens.length) setSelectedId(res.screens[0].id);
+        if (!res.supported || !res.screens.length) return;
+        const initial = res.screens.find((s) => s.id === initialScreenId);
+        setSelectedId((initial ?? res.screens[0]).id);
       })
       .catch((err) => setError(err.message));
-  }, [projectId]);
+  }, [projectId, initialScreenId]);
 
   const screens = useMemo(() => {
     if (!data?.supported) return [];

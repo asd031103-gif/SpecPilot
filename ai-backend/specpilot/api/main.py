@@ -17,7 +17,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from specpilot.api.auth import get_current_user_id
-from specpilot.api.codemap_view import project_codemap
+from specpilot.api.codemap_view import describe_selection, project_codemap, try_load_codemap
 from specpilot.code.loader import load_repo
 from specpilot.config import CORS_ORIGINS, DATA_DIR, DEFAULT_PARALLEL
 from specpilot.db import repository as repo
@@ -262,9 +262,11 @@ def list_requirements(project_id: int, current_user_id: int = Depends(get_curren
     """요구사항 단위 구현 현황 (Traceability 화면용)."""
     session = get_session()
     try:
-        _project_or_404(session, project_id, current_user_id)
+        project = _project_or_404(session, project_id, current_user_id)
         result = repo.load_result(session, project_id)
         statuses = {s.requirement_id: s for s in result.requirement_statuses()}
+        # 판정 때 고른 화면·코드에 이름을 붙이려고 코드 지도를 읽는다 (LLM 없음). 고른 기록이 없으면 건너뛴다.
+        cm = try_load_codemap(project.code_root, project.scope_paths or None) if result.code_selection else None
         by_item = {v.checklist_item_id: v for v in result.verifications}
         rows = []
         for r in result.requirements:
@@ -278,6 +280,7 @@ def list_requirements(project_id: int, current_user_id: int = Depends(get_curren
                      "verification": by_item[it.id].model_dump(mode="json") if it.id in by_item else None}
                     for it in result.items_of(r.id)
                 ],
+                "code_selection": describe_selection(cm, result.code_selection.get(r.id)),
             })
         summary = {"total": len(rows)}
         for row in rows:

@@ -23,6 +23,7 @@ import PageHero from "../components/PageHero";
 import { Button, Card, StatCard, StatusBadge, ResultTone } from "../components/ui";
 import PipelineStepper from "../components/PipelineStepper";
 import CodeMapView from "../components/CodeMapView";
+import CodeSelection from "../components/CodeSelection";
 import { GroupedRequirementList, RequirementFilterBar } from "../components/RequirementFilters";
 import {
   EXTRACTION_VIEW,
@@ -221,7 +222,7 @@ function EvidenceSnippet({ evidence }) {
   );
 }
 
-function ComparisonResults({ requirementsData, projectId }) {
+function ComparisonResults({ requirementsData, projectId, onOpenScreen }) {
   const [expandedReqId, setExpandedReqId] = useState(null);
   const [evidenceByReq, setEvidenceByReq] = useState({});
   const [loadingEvidenceFor, setLoadingEvidenceFor] = useState(null);
@@ -292,6 +293,11 @@ function ComparisonResults({ requirementsData, projectId }) {
 
               {expanded && (
                 <div className="mt-2 mb-3 animate-rise space-y-3">
+                  <CodeSelection
+                    projectId={projectId}
+                    selection={req.code_selection}
+                    onOpenScreen={onOpenScreen}
+                  />
                   {req.checklist.map((item) => (
                     <div key={item.id} className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-100">
                       <div className="flex items-center justify-between gap-2">
@@ -513,6 +519,7 @@ export default function ProjectDetailPage() {
     useAnalysisProject(id);
   const [activeNav, setActiveNav] = useState("dashboard");
   const contentRef = useRef(null);
+  const [focusScreenId, setFocusScreenId] = useState(null);
 
   // 아래로 스크롤한 상태에서 탭을 바꾸면 새 탭의 맨 위부터 보이게 한다
   const selectNav = (key) => {
@@ -521,6 +528,12 @@ export default function ProjectDetailPage() {
     if (!el) return;
     const top = el.getBoundingClientRect().top + window.scrollY - 96; // 고정 헤더 높이만큼 여유
     if (window.scrollY > top) window.scrollTo({ top });
+  };
+
+  // 검증 결과 → 코드 분석 탭: 판정에 쓴 화면을 고른 채로 연다
+  const openScreen = (screenId) => {
+    setFocusScreenId(screenId);
+    selectNav("code");
   };
 
   const goBack = () => navigate("/project");
@@ -714,7 +727,7 @@ export default function ProjectDetailPage() {
               </div>
             )}
 
-            {activeNav === "code" && <CodeMapView projectId={proj.id} />}
+            {activeNav === "code" && <CodeMapView projectId={proj.id} initialScreenId={focusScreenId} />}
 
             {activeNav === "results" && (
               <div className="mt-6">
@@ -728,7 +741,7 @@ export default function ProjectDetailPage() {
                   />
                 )}
                 {done && requirements && (
-                  <ComparisonResults requirementsData={requirements} projectId={proj.id} />
+                  <ComparisonResults requirementsData={requirements} projectId={proj.id} onOpenScreen={openScreen} />
                 )}
               </div>
             )}

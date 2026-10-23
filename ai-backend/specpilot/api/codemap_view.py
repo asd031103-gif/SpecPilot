@@ -102,3 +102,43 @@ def project_codemap(code_root: str, scope_paths: list[str] | None) -> dict:
     except UnsupportedProjectError as err:
         return {"supported": False, "message": str(err)}
     return codemap_view(cm, summarized)
+
+
+def _describe(cm: CodeMap | None, node_id: str) -> dict:
+    """노드 ID 에 사람이 읽을 이름·파일·줄·역할을 붙인다. 코드 지도가 없으면 ID 에서 뽑는다."""
+    node = cm.nodes.get(node_id) if cm else None
+    if node is None:
+        file, _, name = node_id.partition("#")
+        return {"id": node_id, "name": name if name and not name.startswith("(") else PurePosixPath(file).name,
+                "file": file, "role": "", "start_line": None, "end_line": None}
+    return {"id": node_id, "name": _label(node), "file": node.file, "role": node.role or node.kind,
+            "start_line": node.start_line, "end_line": node.end_line}
+
+
+def describe_selection(cm: CodeMap | None, selection: dict | None) -> dict | None:
+    """판정 때 고른 화면·컴포넌트와 함께 본 코드(RunResult.code_selection 한 건)를 화면용으로 풀어 쓴다."""
+    if not selection:
+        return None
+    chosen = {c["id"] for c in selection.get("components", [])}
+    screens = []
+    for s in selection.get("screens", []):
+        info = _describe(cm, s["id"])
+        info["routes"] = cm.screens[s["id"]].routes if cm and s["id"] in cm.screens else []
+        info["reason"] = s.get("reason", "")
+        screens.append(info)
+    return {
+        "found_screen": bool(screens),
+        "screens": screens,
+        "components": [{**_describe(cm, c["id"]), "reason": c.get("reason", "")} for c in selection.get("components", [])],
+        "context": [{**_describe(cm, c["id"]), "depth": c.get("depth", 0), "mode": c.get("mode", "full"), "reason": c.get("reason", "")}
+                    for c in selection.get("context", []) if c["id"] not in chosen],
+        "context_tokens": selection.get("context_tokens", 0),
+    }
+
+
+def try_load_codemap(code_root: str, scope_paths: list[str] | None) -> CodeMap | None:
+    """요구사항 화면에 이름을 붙이는 용도. 지원하지 않는 프로젝트·코드가 없으면 None (ID 로만 표시)."""
+    try:
+        return load_codemap(code_root, scope_paths)[0]
+    except (UnsupportedProjectError, OSError, ValueError):
+        return None

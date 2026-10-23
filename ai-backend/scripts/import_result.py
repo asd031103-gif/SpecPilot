@@ -37,6 +37,7 @@ def merge_results(paths: list[Path]) -> tuple[RunResult, list[dict]]:
     items: dict[str, dict] = {}
     verifs: dict[str, dict] = {}
     shown_code: dict[str, list] = {}
+    code_selection: dict[str, dict] = {}
     grounding: dict[str, list] = {}
     usages: list[dict] = []
     for path in paths:
@@ -45,6 +46,7 @@ def merge_results(paths: list[Path]) -> tuple[RunResult, list[dict]]:
         items.update({c["id"]: c for c in data.get("checklist", [])})
         verifs.update({v["checklist_item_id"]: v for v in data.get("verifications", [])})
         shown_code.update(data.get("shown_code", {}))
+        code_selection.update(data.get("code_selection", {}))
         grounding.update(data.get("grounding_problems", {}))
         usages.append(data.get("usage", {}))
 
@@ -53,6 +55,7 @@ def merge_results(paths: list[Path]) -> tuple[RunResult, list[dict]]:
         checklist=[ChecklistItem.model_validate(c) for c in items.values()],
         verifications=[Verification.model_validate(v) for v in verifs.values()],
         shown_code=shown_code,
+        code_selection=code_selection,
         grounding_problems=grounding,
     )
     return result, usages

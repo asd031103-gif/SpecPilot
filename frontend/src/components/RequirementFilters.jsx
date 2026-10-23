@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
-import { GROUP_OPTIONS, TYPE_LABEL, countBy } from "../hooks/useRequirementFilters";
+import { TYPE_LABEL, countBy } from "../hooks/useRequirementFilters";
 
 function Chip({ active, onClick, label, count, dot }) {
   return (
@@ -134,7 +134,7 @@ export function RequirementFilterBar({ filters }) {
         />
 
         <div className="flex rounded-xl bg-slate-100 p-1">
-          {GROUP_OPTIONS.map((opt) => (
+          {view.groupOptions.map((opt) => (
             <button
               key={opt.key}
               onClick={() => filters.setGroupBy(opt.key)}

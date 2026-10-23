@@ -356,3 +356,35 @@ def test_codemap_and_source_endpoints(fake_llm, thinktree, tmp_path, monkeypatch
     (unsupported / "app.py").write_text("print('hi')\n", encoding="utf-8")
     cm = client.get(f"/projects/{create(unsupported)}/codemap").json()
     assert cm["supported"] is False and "React" in cm["message"]
+
+
+def test_code_selection_is_described_for_the_results_tab(thinktree):
+    """검증 결과 탭: 판정 때 고른 화면·코드 ID 에 이름·경로·줄을 붙이고, 화면을 못 찾은 경우를 구분한다."""
+    from specpilot.api.codemap_view import describe_selection, try_load_codemap
+
+    spring, _, _ = thinktree
+    cm = try_load_codemap(str(spring), None)
+    screen_id = next(s for s in cm.screens if cm.screens[s].routes)
+    component_id = cm.screens[screen_id].components[0]
+    dep_id = next(d for d in cm.nodes[component_id].deps if d in cm.nodes)
+    selection = {
+        "screens": [{"id": screen_id, "reason": "화면 이유"}],
+        "components": [{"id": component_id, "reason": "코드 이유"}],
+        "context": [{"id": component_id, "depth": 0, "mode": "full", "reason": "selected"},
+                    {"id": dep_id, "depth": 1, "mode": "full", "reason": "dep"}],
+        "context_tokens": 1234,
+    }
+
+    view = describe_selection(cm, selection)
+    assert view["found_screen"] and view["screens"][0]["routes"] == cm.screens[screen_id].routes
+    assert view["screens"][0]["reason"] == "화면 이유"
+    assert view["components"][0]["start_line"] == cm.nodes[component_id].start_line
+    assert [c["id"] for c in view["context"]] == [dep_id]           # 고른 코드는 함께 본 코드에서 뺀다
+    assert view["context_tokens"] == 1234
+
+    no_map = describe_selection(None, selection)                       # 코드 지도가 없으면 ID 에서 이름을 뽑는다
+    assert no_map["components"][0]["file"] == component_id.split("#")[0] and no_map["components"][0]["start_line"] is None
+
+    empty = describe_selection(cm, {"screens": [], "components": [], "context": [], "context_tokens": 0})
+    assert empty["found_screen"] is False
+    assert describe_selection(cm, None) is None and describe_selection(cm, {}) is None
