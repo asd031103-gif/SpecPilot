@@ -43,6 +43,7 @@ ALL_STAGES = ("extract", "checklist", "verify", "tests")
 # ALL_STAGES를 바꾸지 않으므로 이후 코드 분석·검증·테스트 생성은 그대로 유지된다.
 STAGE1_STAGES = ("extract", "checklist")
 ProgressFn = Callable[[str, int, int, str], None]   # (stage, done, total, message)
+StageDoneFn = Callable[[str, "RunResult"], None]     # (stage, 지금까지의 결과) — 단계가 끝날 때마다 저장하려고
 T = TypeVar("T")
 
 
@@ -219,12 +220,15 @@ def run_pipeline(
     source_document: str = "입력 문서",
     only_prefixes: list[str] | None = None,
     batch: bool = False,
+    on_stage_done: StageDoneFn | None = None,
 ) -> RunResult:
     """only_prefixes: 예 ["LOGIN-001", "NOTICE-002-7"] -> 그 ID 로 시작하는 요구사항만 뒤 단계에 태운다 (실험용, 비용 절약).
     batch: 추출·체크리스트를 Message Batches API 로 보낸다 (단가 50%, 결과가 몇 분~몇 시간 뒤에 옴). CLI 전용.
+    on_stage_done: 단계가 하나 끝날 때마다 부른다. API 는 여기서 DB 에 저장해, 전체가 끝나기 전에 앞 단계 결과를 화면에 보여 준다.
     """
     result = existing or RunResult()
     notify = progress or (lambda stage, done, total, msg: log.info("[%s] %d/%d %s", stage, done, total, msg))
+    stage_done = on_stage_done or (lambda stage, res: None)
 
     def _track(u: UsageRecord | list[UsageRecord] | None, requirement_id: str = "") -> None:
         if u is None:
@@ -248,6 +252,7 @@ def run_pipeline(
         _track(usages)
         result.checklist, result.verifications, result.test_cases = [], [], []   # 뒤 단계 결과는 무효
         notify("extract", 1, 1, f"요구사항 {len(result.requirements)}개")
+        stage_done("extract", result)
     elif not result.requirements:
         raise ValueError("요구사항이 없습니다. extract 단계를 먼저 실행하세요")
 
@@ -283,6 +288,7 @@ def run_pipeline(
             result.checklist.extend(items)
             _track(usage, req.id)
         notify("checklist", len(result.requirements), len(result.requirements), f"항목 {len(result.checklist)}개")
+        stage_done("checklist", result)
     elif ("verify" in stages or "tests" in stages) and not result.checklist:
         raise ValueError("체크리스트가 없습니다. checklist 단계를 먼저 실행하세요")
 
@@ -314,6 +320,7 @@ def run_pipeline(
                 if outcome.grounding_problems:
                     result.grounding_problems[outcome.verification.checklist_item_id] = outcome.grounding_problems
         notify("verify", len(result.requirements), len(result.requirements), f"항목 {len(result.verifications)}개 판정")
+        stage_done("verify", result)
 
     # ---- 4. 테스트 생성 (요구사항별 병렬) ----
     if "tests" in stages:
@@ -327,5 +334,6 @@ def run_pipeline(
             result.test_cases.extend(tests)
             _track(usage, req.id)
         notify("tests", len(result.requirements), len(result.requirements), f"테스트 {len(result.test_cases)}개")
+        stage_done("tests", result)
 
     return result

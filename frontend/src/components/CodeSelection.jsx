@@ -15,6 +15,15 @@ function contextCounts(context) {
   return Object.entries(counts).filter(([, n]) => n > 0);
 }
 
+// 영역 표시 (로그인 · 공지사항 …). 검증 결과 상세의 머리줄과 판정 요약 줄에서 같이 쓴다
+export function AreaTag({ children }) {
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-inset ring-blue-600/15">
+      {children}
+    </span>
+  );
+}
+
 function Reason({ text }) {
   if (!text) return null;
   return <p className="mt-0.5 line-clamp-2 pl-3 text-xs text-slate-500">└ {text}</p>;
@@ -27,18 +36,18 @@ function ChosenCode({ projectId, item }) {
     <li>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <span className="text-sm font-medium text-slate-700">{item.name}</span>
-          <span className="ml-2 font-mono text-[11px] text-slate-400">
+          <p className="text-sm font-medium text-slate-700">{item.name}</p>
+          <p className="break-all font-mono text-[11px] text-slate-400">
             {item.file}
             {canOpen && `:${item.start_line}-${item.end_line}`}
-          </span>
+          </p>
         </div>
         {canOpen && (
           <button
             onClick={() => setOpen((v) => !v)}
-            className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-blue-600 transition-colors hover:bg-blue-50"
+            className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-blue-600 ring-1 ring-inset ring-blue-200 transition-colors hover:bg-blue-50"
           >
-            {open ? "코드 닫기" : "코드"}
+            {open ? "코드 닫기" : "코드 보기"}
           </button>
         )}
       </div>
@@ -53,7 +62,9 @@ function ChosenCode({ projectId, item }) {
 }
 
 // 검증 결과 탭: 판정할 때 AI가 고른 화면·코드와 그 이유 (RunResult.code_selection)
-export default function CodeSelection({ projectId, selection, onOpenScreen }) {
+// area · specScreen: 요구사항의 영역과 기획서 화면 이름. 접힌 줄은 이것으로 "어느 쪽에서 판정했는지" 만 보여 주고,
+// 코드 주소·파일은 펼쳤을 때 본다.
+export default function CodeSelection({ projectId, selection, onOpenScreen, area, specScreen }) {
   const [expanded, setExpanded] = useState(false);
   if (!selection) return null;   // 예전 방식으로 분석했거나 아직 판정하지 않은 요구사항
 
@@ -76,24 +87,15 @@ export default function CodeSelection({ projectId, selection, onOpenScreen }) {
         className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs text-slate-600"
       >
         <Search className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+        {area && <AreaTag>{area}</AreaTag>}
         <span className="min-w-0 flex-1 truncate">
-          <span className="font-semibold text-slate-800">
-            {main.routes[0] ? `${main.routes[0]} · ` : ""}
-            {main.name}
+          <span className="font-semibold text-slate-800">{specScreen || main.name}</span>
+          <span> 화면에서 판정</span>
+          <span className="text-slate-400">
+            {selection.screens.length > 1 && ` · 화면 ${selection.screens.length}개`}
+            {selection.components.length > 0 && ` · 코드 ${selection.components.length}개 확인`}
+            {counts.length > 0 && ` · 함께 본 코드 ${selection.context.length}개`}
           </span>
-          {selection.screens.length > 1 && <span className="text-slate-400"> 외 {selection.screens.length - 1}</span>}
-          {selection.components.length > 0 && (
-            <>
-              <span className="mx-1.5 text-slate-300">›</span>
-              {selection.components.map((c) => c.name).join(", ")}
-            </>
-          )}
-          {counts.length > 0 && (
-            <>
-              <span className="mx-1.5 text-slate-300">›</span>
-              <span className="text-slate-400">{counts.map(([k, n]) => `${k} ${n}`).join(" · ")}</span>
-            </>
-          )}
         </span>
         <span className="flex shrink-0 items-center gap-0.5 font-medium text-slate-500">
           {expanded ? "접기" : "자세히"}
@@ -115,7 +117,7 @@ export default function CodeSelection({ projectId, selection, onOpenScreen }) {
                       </span>
                     ))}
                     <span className="text-sm font-medium text-slate-700">{s.name}</span>
-                    <span className="font-mono text-[11px] text-slate-400">{s.file}</span>
+                    <span className="min-w-0 break-all font-mono text-[11px] text-slate-400">{s.file}</span>
                   </div>
                   <Reason text={s.reason} />
                 </li>

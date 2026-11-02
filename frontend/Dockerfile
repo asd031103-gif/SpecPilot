@@ -13,6 +13,7 @@ ENV VITE_API_URL=$VITE_API_URL \
 RUN npm run build
 
 FROM nginx:1.27-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# templates/ 의 파일은 시작할 때 환경 변수를 채워 conf.d/ 로 들어간다 (사이트 비밀번호 설정)
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

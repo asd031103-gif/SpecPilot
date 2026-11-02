@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   LayoutGrid,
@@ -17,18 +17,25 @@ import {
   Activity,
   Coins,
   Play,
+  ArrowRight,
+  Check,
+  Copy,
+  X,
 } from "lucide-react";
 import Header from "../components/Header";
 import PageHero from "../components/PageHero";
 import { Button, Card, StatCard, StatusBadge, ResultTone } from "../components/ui";
-import PipelineStepper from "../components/PipelineStepper";
+import ProjectDashboard from "../components/ProjectDashboard";
+import RequirementMasterDetail from "../components/RequirementMasterDetail";
 import CodeMapView from "../components/CodeMapView";
-import CodeSelection from "../components/CodeSelection";
-import { GroupedRequirementList, RequirementFilterBar } from "../components/RequirementFilters";
+import CodeSelection, { AreaTag } from "../components/CodeSelection";
+import { FilterChip, SearchInput } from "../components/RequirementFilters";
 import {
   EXTRACTION_VIEW,
   NEEDS_REVIEW,
   TYPE_LABEL,
+  VERIFICATION_VIEW,
+  countBy,
   isNeedsReview,
   useRequirementFilters,
 } from "../hooks/useRequirementFilters";
@@ -40,6 +47,7 @@ import {
 } from "../data/mockData";
 import { updateProject, deleteProject, getEvidence, downloadTestSpec } from "../api/analysis";
 import { useAnalysisProject } from "../hooks/useAnalysisProject";
+import { specScreenOf, verdictReasonText } from "../utils/requirementArea";
 
 const ICONS = {
   LayoutGrid,
@@ -50,12 +58,8 @@ const ICONS = {
   Settings,
 };
 
-const TONE_BAR = {
-  done: "bg-emerald-500",
-  partial: "bg-amber-400",
-  missing: "bg-rose-500",
-  idle: "bg-slate-300",
-};
+// 서버(api/main.py NOT_VERIFIED)가 판정을 안 돌린 요구사항에 붙이는 상태
+const NOT_VERIFIED = "미판정";
 
 function EmptyState({ icon: Icon, title, description, actionLabel, onAction }) {
   return (
@@ -74,6 +78,33 @@ function EmptyState({ icon: Icon, title, description, actionLabel, onAction }) {
   );
 }
 
+// 탭마다 그 탭을 채우는 단계만 돌리는 버튼. 다른 단계가 도는 동안에는 진행 상황을 보여 주고 막아 둔다.
+function StageAction({ title, description, actionLabel, onRun, running: busy, progress, blockedReason, warning }) {
+  return (
+    <Card className="mt-6 flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <h2 className="text-sm font-bold text-slate-900">{title}</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          {busy
+            ? `${progress?.message ?? "분석 중이에요..."} (${progress?.done ?? 0}/${progress?.total ?? 0})`
+            : blockedReason || description}
+        </p>
+      </div>
+      <Button
+        onClick={() => {
+          if (warning && !window.confirm(warning)) return;
+          onRun();
+        }}
+        disabled={busy || Boolean(blockedReason)}
+        className="shrink-0"
+      >
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+        {busy ? "실행 중" : actionLabel}
+      </Button>
+    </Card>
+  );
+}
+
 function LoadingPanel({ text }) {
   return (
     <Card className="flex flex-col items-center justify-center gap-4 py-16 text-center">
@@ -88,42 +119,46 @@ function LoadingPanel({ text }) {
   );
 }
 
-function DetailBlock({ label, items, text }) {
+function DetailList({ label, items }) {
   const list = items?.filter(Boolean) ?? [];
-  if (!list.length && !text) return null;
+  if (!list.length) return null;
   return (
-    <div>
-      <p className="font-semibold text-slate-500">{label}</p>
-      {list.length > 0 ? (
-        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-600">
-          {list.map((item, i) => (
-            <li key={i}>{item}</li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-1 whitespace-pre-line text-slate-600">{text}</p>
-      )}
+    <div className="rounded-xl p-3 ring-1 ring-slate-200">
+      <p className="text-[11px] font-semibold text-slate-400">{label}</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-sm text-slate-700">
+        {list.map((item, i) => (
+          <li key={i}>{item}</li>
+        ))}
+      </ul>
     </div>
   );
 }
 
-// 요구사항 분석 탭: 코드 판정이 아니라 "기획서에서 무엇을 뽑았는지" 를 보여준다
-function ExtractedRequirement({ req, expanded, onToggle }) {
+function FlowCard({ label, text }) {
+  return (
+    <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+      <p className="text-[11px] font-semibold text-slate-400">{label}</p>
+      <p className="mt-1 text-sm text-slate-700">{text || "-"}</p>
+    </div>
+  );
+}
+
+// 요구사항 분석 탭의 상세: 판정이 아니라 "기획서에서 무엇을 뽑았고, 판정 때 무엇을 확인할지" 를 보여 준다
+function ExtractedDetail({ req, onOpenResults, onOpenCode }) {
   const needsReview = isNeedsReview(req);
   const questions = req.uncertainty?.clarification_questions ?? [];
   const translated = req.translated_text && req.translated_text !== req.original_text;
+  const judged = req.status && req.status !== NOT_VERIFIED;
 
   return (
-    <li className="rounded-xl border border-slate-100 bg-slate-50/70 transition-colors hover:border-slate-200">
-      <button onClick={onToggle} className="flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left">
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <span className="text-sm font-medium text-slate-800">
-            <span className="mr-2 font-mono text-[11px] text-slate-400">{req.id}</span>
-            {req.feature}
-          </span>
-          <p className="mt-1 text-xs text-slate-400">
-            {req.condition} → {req.action}
+          <p className="font-mono text-xs text-slate-400">
+            {req.id}
+            {req.source_location && ` · ${req.source_location}`}
           </p>
+          <h3 className="mt-1 text-xl font-bold text-slate-900">{req.feature}</h3>
         </div>
         <span className="flex shrink-0 items-center gap-1.5">
           {needsReview && (
@@ -134,69 +169,164 @@ function ExtractedRequirement({ req, expanded, onToggle }) {
           <span className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-500 ring-1 ring-inset ring-slate-200">
             {TYPE_LABEL[req.requirement_type] ?? "기타"}
           </span>
-          <ChevronDown
-            className={`mt-1 h-4 w-4 text-slate-400 transition-transform duration-200 ${
-              expanded ? "rotate-180" : ""
-            }`}
-          />
         </span>
-      </button>
+      </div>
 
-      {expanded && (
-        <div className="animate-fade-in space-y-3 border-t border-slate-100 px-3 py-3 text-xs leading-relaxed">
-          {needsReview && (
-            <div className="rounded-lg bg-amber-50 p-3 text-amber-800 ring-1 ring-inset ring-amber-600/10">
-              <p className="font-semibold">원문만으로 확정할 수 없어요</p>
-              {req.uncertainty?.reason && <p className="mt-1">{req.uncertainty.reason}</p>}
-              {questions.length > 0 && (
-                <ul className="mt-2 list-disc space-y-0.5 pl-4">
-                  {questions.map((q, i) => (
-                    <li key={i}>{q}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-          <DetailBlock label="업무규칙" items={req.business_rules} />
-          <DetailBlock label="예외 상황" items={req.exception_cases} />
-          <DetailBlock label="기대 결과" text={req.expected_result} />
-          <DetailBlock label={`기획서 원문 · ${req.source_location}`} text={req.original_text} />
-          {translated && <DetailBlock label="번역" text={req.translated_text} />}
+      {needsReview && (
+        <div className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-inset ring-amber-600/15">
+          <p className="font-semibold">원문만으로 확정할 수 없어요</p>
+          {req.uncertainty?.reason && <p className="mt-1 text-amber-800">{req.uncertainty.reason}</p>}
+          {questions.map((q, i) => (
+            <p key={i} className="mt-1 text-amber-800">
+              Q. {q}
+            </p>
+          ))}
         </div>
       )}
-    </li>
+
+      <div className="grid items-stretch gap-2 sm:grid-cols-[1fr_auto_1fr_auto_1fr]">
+        <FlowCard label="언제" text={req.condition} />
+        <ArrowRight className="hidden h-4 w-4 self-center text-slate-300 sm:block" />
+        <FlowCard label="무엇을" text={req.action} />
+        <ArrowRight className="hidden h-4 w-4 self-center text-slate-300 sm:block" />
+        <FlowCard label="기대 결과" text={req.expected_result} />
+      </div>
+
+      {(req.business_rules?.length > 0 || req.exception_cases?.length > 0) && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <DetailList label="업무규칙" items={req.business_rules} />
+          <DetailList label="예외" items={req.exception_cases} />
+        </div>
+      )}
+
+      {req.checklist.length > 0 && (
+        <div className="rounded-xl bg-blue-50/50 p-4 ring-1 ring-blue-100">
+          <p className="text-[11px] font-semibold text-blue-600">
+            체크리스트 {req.checklist.length}개 · 판정 때 이 항목을 하나씩 코드에서 확인해요
+          </p>
+          <ol className="mt-2 space-y-1.5 text-sm text-slate-700">
+            {req.checklist.map((item) => (
+              <li key={item.id} className="flex gap-2">
+                <span className="w-8 shrink-0 font-mono text-[11px] leading-5 text-slate-400">
+                  {item.id.startsWith(`${req.id}-`) ? item.id.slice(req.id.length + 1) : item.id}
+                </span>
+                <span>{item.description}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      <details open className="rounded-xl p-3 text-sm ring-1 ring-slate-200">
+        <summary className="cursor-pointer text-[11px] font-semibold text-slate-400">
+          기획서 원문{req.source_location && ` · ${req.source_location}`}
+        </summary>
+        <p className="mt-1 whitespace-pre-line text-slate-600">{req.original_text}</p>
+        {translated && <p className="mt-2 whitespace-pre-line text-slate-500">번역: {req.translated_text}</p>}
+      </details>
+
+      <div className="text-right text-xs">
+        {judged ? (
+          <button onClick={() => onOpenResults({ reqId: req.id })} className="font-medium text-blue-600 hover:underline">
+            판정 결과 보기 ({req.status}) →
+          </button>
+        ) : (
+          <button onClick={onOpenCode} className="text-slate-400 hover:text-blue-600">
+            아직 판정 전 · 코드 분석 탭에서 판정하기 →
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
-function RequirementsOverview({ requirementsData }) {
-  const filters = useRequirementFilters(requirementsData.requirements, EXTRACTION_VIEW);
-  const [expandedId, setExpandedId] = useState(null);
+// 추출 AI가 원문만으로 확정할 수 없다고 표시한 요구사항과, 기획자에게 물어볼 질문.
+// 대개 몇 개뿐이라 한 줄로만 알리고, 질문은 펼쳐서 본다. 목록에서는 이미 맨 위에 모여 있다.
+function ReviewPanel({ requirements, filters }) {
+  const items = requirements.filter(isNeedsReview);
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  if (items.length === 0) return null;
+
+  const questionsOf = (r) =>
+    r.uncertainty?.clarification_questions?.length ? r.uncertainty.clarification_questions : [r.uncertainty?.reason ?? ""];
+  const copy = async () => {
+    const text = items
+      .map((r) => [`[${r.id}] ${r.feature}`, ...questionsOf(r).map((q) => `Q. ${q}`)].join("\n"))
+      .join("\n\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.alert("복사하지 못했어요. 브라우저의 클립보드 권한을 확인해 주세요.");
+    }
+  };
+  const onlyReview = filters.status === NEEDS_REVIEW;
 
   return (
-    <div className="rounded-2xl bg-white shadow-sm shadow-slate-900/[0.03] ring-1 ring-slate-900/[0.06] p-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-base font-bold text-slate-900">추출된 요구사항</h2>
-        <span className="text-sm text-slate-400">{requirementsData.summary.total}개</span>
+    <div className="rounded-2xl bg-amber-50/70 ring-1 ring-amber-200/80">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+        <p className="min-w-0 flex-1 text-sm text-amber-900">
+          <span className="font-semibold">검토 필요 {items.length}개</span>
+          <span className="text-amber-800/80"> · 원문만으로 확정할 수 없어 기획자에게 물어볼 질문이 있어요</span>
+        </p>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            onClick={() => filters.setStatus(onlyReview ? "all" : NEEDS_REVIEW)}
+            className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100"
+          >
+            {onlyReview ? "전체 보기" : "목록에서 보기"}
+          </button>
+          <button
+            onClick={() => setOpen((v) => !v)}
+            className="flex items-center gap-0.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100"
+          >
+            질문 {open ? "접기" : "보기"}
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
+          </button>
+          <button
+            onClick={copy}
+            className="flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-amber-900 ring-1 ring-amber-300 transition-colors hover:bg-amber-100"
+          >
+            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? "복사됐어요" : "질문 복사"}
+          </button>
+        </div>
       </div>
-      <p className="mt-1 text-sm text-slate-500">
-        기획서에서 뽑아낸 요구사항이에요. 항목을 누르면 업무규칙, 예외, 원문을 볼 수 있어요.
-      </p>
-      <div className="mt-4">
-        <RequirementFilterBar filters={filters} />
-      </div>
-      <div className="mt-5">
-        <GroupedRequirementList
-          filters={filters}
-          renderItem={(req) => (
-            <ExtractedRequirement
-              key={req.id}
-              req={req}
-              expanded={expandedId === req.id}
-              onToggle={() => setExpandedId(expandedId === req.id ? null : req.id)}
-            />
-          )}
-        />
-      </div>
+      {open && (
+        <ul className="animate-fade-in divide-y divide-amber-200/70 border-t border-amber-200/70 px-4">
+          {items.map((r) => (
+            <li key={r.id} className="py-2.5">
+              <p className="text-sm text-amber-950">
+                <span className="mr-1.5 font-mono text-[11px] text-amber-700/70">{r.id}</span>
+                <span className="font-semibold">{r.feature}</span>
+              </p>
+              {questionsOf(r).map((q, i) => (
+                <p key={i} className="mt-0.5 text-xs text-amber-900/80">
+                  Q. {q}
+                </p>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function RequirementsOverview({ requirementsData, focusReqId, onOpenResults, onOpenCode }) {
+  const filters = useRequirementFilters(requirementsData.requirements, EXTRACTION_VIEW);
+  return (
+    <div className="space-y-4">
+      <ReviewPanel requirements={requirementsData.requirements} filters={filters} />
+      <RequirementMasterDetail
+        filters={filters}
+        initialId={focusReqId}
+        rowBadge={(req) => TYPE_LABEL[req.requirement_type]}
+        renderDetail={(req) => <ExtractedDetail req={req} onOpenResults={onOpenResults} onOpenCode={onOpenCode} />}
+      />
     </div>
   );
 }
@@ -206,196 +336,388 @@ function EvidenceSnippet({ evidence }) {
     <div className="mt-2">
       <p className="text-xs font-medium text-slate-400">{evidence.file}</p>
       <div className="mt-1 overflow-x-auto rounded-xl bg-[#0b1020] p-3 ring-1 ring-white/5 font-mono text-xs text-slate-100">
-        {evidence.snippet.map((line) => (
-          <div
-            key={line.line}
-            className={`whitespace-pre px-1 ${line.highlight ? "rounded bg-blue-500/15 text-blue-100" : ""}`}
-          >
-            <span className="mr-3 inline-block w-8 text-right text-slate-500">
-              {line.line}
-            </span>
-            {line.text}
+        <div className="w-max min-w-full">
+          {evidence.snippet.map((line) => (
+            <div
+              key={line.line}
+              className={`whitespace-pre px-1 ${line.highlight ? "rounded bg-blue-500/15 text-blue-100" : ""}`}
+            >
+              <span className="mr-3 inline-block w-8 text-right text-slate-500">
+                {line.line}
+              </span>
+              {line.text}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const ITEM_TONE = {
+  done: "bg-emerald-50/40 ring-emerald-600/10",
+  partial: "bg-amber-50/50 ring-amber-600/15",
+  missing: "bg-rose-50/40 ring-rose-600/10",
+  idle: "bg-slate-50 ring-slate-200",
+};
+
+// 근거 코드는 고른 요구사항만 불러오고, 한 번 불러온 것은 cache 에 둬서 다시 고를 때 바로 보여 준다
+function useEvidence(projectId, reqId, cache) {
+  const [evidence, setEvidence] = useState(() => cache.current[reqId] ?? null);
+  useEffect(() => {
+    if (cache.current[reqId]) return;
+    let cancelled = false;
+    getEvidence(projectId, reqId)
+      .catch(() => [])
+      .then((ev) => {
+        cache.current[reqId] = ev;
+        if (!cancelled) setEvidence(ev);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, reqId, cache]);
+  return evidence;
+}
+
+function RequirementDetail({ req, area, projectId, evidenceCache, onOpenScreen, testCount, onOpenTests }) {
+  const evidence = useEvidence(projectId, req.id, evidenceCache);
+  const evidenceByItem = {};
+  for (const e of evidence ?? []) {
+    (evidenceByItem[e.checklist_item_id] ??= []).push(e);
+  }
+  const screen = specScreenOf(req);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          {/* 어느 쪽 요구사항인지: 영역(로그인·공지사항 …) › 기획서 화면 이름. 코드 주소는 아래 "자세히" 에서 */}
+          <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+            {area && <AreaTag>{area}</AreaTag>}
+            {screen && <span className="font-medium text-slate-600">{screen}</span>}
+            <span className="font-mono text-slate-400">{req.id}</span>
+          </p>
+          <h3 className="mt-1 text-xl font-bold text-slate-900">{req.feature}</h3>
+        </div>
+        <ResultTone tone={VERIFICATION_STATUS_TONE[req.status] ?? "idle"}>{req.status}</ResultTone>
+      </div>
+
+      <blockquote className="rounded-xl border-l-4 border-slate-300 bg-slate-50 px-4 py-3 text-sm leading-relaxed text-slate-600">
+        <span className="mr-2 text-xs font-semibold text-slate-400">기획서</span>
+        {req.original_text}
+      </blockquote>
+
+      {req.checklist.map((item) => {
+        const tone = VERIFICATION_STATUS_TONE[item.verification?.status] ?? "idle";
+        return (
+          <div key={item.id} className={`rounded-xl p-4 ring-1 ring-inset ${ITEM_TONE[tone]}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] text-slate-400">판정 이유 · {item.id}</p>
+                <p className="mt-0.5 text-sm font-medium text-slate-800">{item.description}</p>
+              </div>
+              {item.verification && <ResultTone tone={tone}>{item.verification.status}</ResultTone>}
+            </div>
+            {item.verification ? (
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">{verdictReasonText(item.verification.reason)}</p>
+            ) : (
+              <p className="mt-2 text-xs text-slate-400">아직 판정하지 않았어요.</p>
+            )}
+            {(evidenceByItem[item.id] ?? []).map((e, i) => (
+              <EvidenceSnippet key={i} evidence={e} />
+            ))}
           </div>
-        ))}
+        );
+      })}
+      {!evidence && <p className="text-xs text-slate-400">근거 코드를 불러오는 중...</p>}
+
+      <div className="flex flex-col gap-3">
+        <div className="min-w-0">
+          <CodeSelection
+            projectId={projectId}
+            selection={req.code_selection}
+            onOpenScreen={onOpenScreen}
+            area={area}
+            specScreen={screen}
+          />
+        </div>
+        {testCount > 0 && (
+          <button
+            onClick={() => onOpenTests(req.id)}
+            className="flex shrink-0 items-center justify-between gap-3 self-start rounded-xl bg-blue-600 px-4 py-3 text-left text-white shadow-sm shadow-blue-600/25 transition-colors hover:bg-blue-500 sm:w-56"
+          >
+            <span>
+              <span className="block text-xs text-blue-100">연결된 테스트 케이스</span>
+              <span className="block text-sm font-bold">{testCount}개 보기</span>
+            </span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        )}
       </div>
     </div>
   );
 }
 
-function ComparisonResults({ requirementsData, projectId, onOpenScreen }) {
-  const [expandedReqId, setExpandedReqId] = useState(null);
-  const [evidenceByReq, setEvidenceByReq] = useState({});
-  const [loadingEvidenceFor, setLoadingEvidenceFor] = useState(null);
-  const filters = useRequirementFilters(requirementsData.requirements);
+// 검증 결과 탭. focus: 대시보드 등에서 넘어올 때 { status } 로 거르거나 { reqId } 를 고른 채로 연다.
+function ComparisonResults({ requirementsData, projectId, onOpenScreen, testCounts, onOpenTests, focus }) {
+  const all = requirementsData.requirements;
+  const unjudgedCount = all.filter((r) => r.status === NOT_VERIFIED).length;
+  // 일부만 판정한 프로젝트에서 미판정이 목록을 덮지 않도록 기본은 숨긴다
+  const [showUnjudged, setShowUnjudged] = useState(
+    unjudgedCount === all.length || all.find((r) => r.id === focus?.reqId)?.status === NOT_VERIFIED
+  );
+  const visible = useMemo(
+    () => (showUnjudged ? all : all.filter((r) => r.status !== NOT_VERIFIED)),
+    [all, showUnjudged]
+  );
+  const filters = useRequirementFilters(visible, VERIFICATION_VIEW, { groupBy: "screen", status: focus?.status, withAreas: true });
+  const evidenceCache = useRef({});
 
-  const toggle = async (reqId) => {
-    if (expandedReqId === reqId) {
-      setExpandedReqId(null);
-      return;
-    }
-    setExpandedReqId(reqId);
-    if (!evidenceByReq[reqId]) {
-      setLoadingEvidenceFor(reqId);
-      try {
-        const ev = await getEvidence(projectId, reqId);
-        setEvidenceByReq((prev) => ({ ...prev, [reqId]: ev }));
-      } finally {
-        setLoadingEvidenceFor(null);
+  return (
+    <RequirementMasterDetail
+      filters={filters}
+      initialId={focus?.reqId}
+      footer={
+        unjudgedCount > 0 &&
+        unjudgedCount < all.length && (
+          <button onClick={() => setShowUnjudged((v) => !v)} className="font-medium text-blue-600 hover:underline">
+            {showUnjudged ? "미판정 숨기기" : `미판정 ${unjudgedCount}개 보기`}
+          </button>
+        )
       }
-    }
-  };
-
-  return (
-    <div className="rounded-2xl bg-white shadow-sm shadow-slate-900/[0.03] ring-1 ring-slate-900/[0.06] p-6">
-      <h2 className="text-base font-bold text-slate-900">요구사항별 구현 상태</h2>
-      <p className="mt-1 text-sm text-slate-500">
-        항목을 클릭하면 체크리스트별 판정과 근거 코드를 볼 수 있어요.
-      </p>
-
-      <div className="mt-4">
-        <RequirementFilterBar filters={filters} />
-      </div>
-
-      <div className="mt-5">
-        <GroupedRequirementList
-          filters={filters}
-          listClassName="divide-y divide-slate-100"
-          renderItem={(req) => {
-          const expanded = expandedReqId === req.id;
-          const evidenceByItem = {};
-          for (const e of evidenceByReq[req.id] ?? []) {
-            (evidenceByItem[e.checklist_item_id] ??= []).push(e);
-          }
-
-          return (
-            <li key={req.id} className="py-1">
-              <button
-                onClick={() => toggle(req.id)}
-                className="-mx-3 flex w-[calc(100%+1.5rem)] items-center justify-between gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-slate-50"
-              >
-                <div>
-                  <span className="text-sm font-medium text-slate-800">{req.feature}</span>
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    {req.id} · {req.original_text}
-                  </p>
-                </div>
-                <span className="flex shrink-0 items-center gap-2">
-                  <ResultTone tone={VERIFICATION_STATUS_TONE[req.status] ?? "missing"}>
-                    {req.status}
-                  </ResultTone>
-                  <ChevronDown
-                    className={`h-4 w-4 text-slate-400 transition-transform ${
-                      expanded ? "rotate-180" : ""
-                    }`}
-                  />
-                </span>
-              </button>
-
-              {expanded && (
-                <div className="mt-2 mb-3 animate-rise space-y-3">
-                  <CodeSelection
-                    projectId={projectId}
-                    selection={req.code_selection}
-                    onOpenScreen={onOpenScreen}
-                  />
-                  {req.checklist.map((item) => (
-                    <div key={item.id} className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-100">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm text-slate-700">{item.description}</p>
-                        {item.verification && (
-                          <ResultTone
-                            tone={VERIFICATION_STATUS_TONE[item.verification.status] ?? "missing"}
-                          >
-                            {item.verification.status}
-                          </ResultTone>
-                        )}
-                      </div>
-                      {item.verification && (
-                        <p className="mt-2 text-xs text-slate-500">{item.verification.reason}</p>
-                      )}
-                      {(evidenceByItem[item.id] ?? []).map((e, i) => (
-                        <EvidenceSnippet key={i} evidence={e} />
-                      ))}
-                    </div>
-                  ))}
-                  {loadingEvidenceFor === req.id && (
-                    <p className="text-xs text-slate-400">근거 코드를 불러오는 중...</p>
-                  )}
-                </div>
-              )}
-            </li>
-          );
-          }}
+      renderDetail={(req) => (
+        <RequirementDetail
+          req={req}
+          area={filters.areaOf(req)}
+          projectId={projectId}
+          evidenceCache={evidenceCache}
+          onOpenScreen={onOpenScreen}
+          testCount={testCounts[req.id] ?? 0}
+          onOpenTests={onOpenTests}
         />
+      )}
+    />
+  );
+}
+
+const testCollator = new Intl.Collator("ko", { numeric: true });
+
+function TestCaseDetail({ tc }) {
+  return (
+    <div className="grid gap-4 rounded-xl bg-white p-4 text-xs ring-1 ring-blue-100 sm:grid-cols-3">
+      <div>
+        <p className="font-semibold text-slate-400">사전조건</p>
+        <p className="mt-1 text-slate-700">{tc.precondition || "-"}</p>
       </div>
+      <div>
+        <p className="font-semibold text-slate-400">절차</p>
+        <p className="mt-1 whitespace-pre-line text-slate-700">{tc.steps || "-"}</p>
+      </div>
+      <div>
+        <p className="font-semibold text-slate-400">기대 결과</p>
+        <p className="mt-1 text-slate-700">{tc.expected || "-"}</p>
+      </div>
+      {tc.note && (
+        <div className="sm:col-span-3">
+          <p className="font-semibold text-amber-600">비고</p>
+          <p className="mt-1 text-amber-700">{tc.note}</p>
+        </div>
+      )}
     </div>
   );
 }
 
-function TestCasesList({ testCases, requirementsData, onExport }) {
+// 테스트 케이스 탭: 요구사항별로 묶은 표. 요구사항의 판정 상태를 붙여 문제 있는 요구사항의 테스트부터 본다.
+function TestCaseTable({ testCases, requirementsData, onExport, focusReqId, onClearFocus }) {
+  const reqById = useMemo(
+    () => Object.fromEntries((requirementsData?.requirements ?? []).map((r) => [r.id, r])),
+    [requirementsData]
+  );
+  const [status, setStatus] = useState("all");
+  const [query, setQuery] = useState("");
+  const [collapsed, setCollapsed] = useState({});
+  const [expandedTc, setExpandedTc] = useState(null);
+
+  const allGroups = useMemo(() => {
+    const byReq = new Map();
+    for (const tc of testCases) {
+      if (!byReq.has(tc.requirement_id)) byReq.set(tc.requirement_id, []);
+      byReq.get(tc.requirement_id).push(tc);
+    }
+    return [...byReq.entries()]
+      .map(([reqId, items]) => ({ reqId, req: reqById[reqId], status: reqById[reqId]?.status ?? NOT_VERIFIED, items }))
+      .sort(
+        (a, b) =>
+          VERIFICATION_VIEW.rank(a.status) - VERIFICATION_VIEW.rank(b.status) || testCollator.compare(a.reqId, b.reqId)
+      );
+  }, [testCases, reqById]);
+
+  const statusCounts = countBy(allGroups, (g) => g.status);
+  const statuses = Object.keys(statusCounts).sort((a, b) => VERIFICATION_VIEW.rank(a) - VERIFICATION_VIEW.rank(b));
+  const q = query.trim().toLowerCase();
+  const groups = allGroups
+    .filter((g) => (focusReqId ? g.reqId === focusReqId : status === "all" || g.status === status))
+    .map((g) => ({
+      ...g,
+      items: q
+        ? g.items.filter((tc) =>
+            [tc.id, tc.title, tc.input, tc.expected].some((text) => text?.toLowerCase().includes(q))
+          )
+        : g.items,
+    }))
+    .filter((g) => g.items.length > 0);
+  const shownCount = groups.reduce((sum, g) => sum + g.items.length, 0);
+  // 처음엔 요구사항 줄만 보이게 접어 두고 눌러서 펼친다. 요구사항 하나만 보러 왔거나 검색 중이면 바로 펼친다
+  const defaultOpen = Boolean(focusReqId) || Boolean(q);
+  const isOpen = (reqId) => collapsed[reqId] === undefined ? defaultOpen : !collapsed[reqId];
+  const allOpen = groups.every((g) => isOpen(g.reqId));
+  const setAll = (open) => setCollapsed(Object.fromEntries(groups.map((g) => [g.reqId, !open])));
+
   return (
-    <div className="rounded-2xl bg-white shadow-sm shadow-slate-900/[0.03] ring-1 ring-slate-900/[0.06] p-6">
-      <div className="flex items-center justify-between">
+    <div className="rounded-2xl bg-white p-6 shadow-sm shadow-slate-900/[0.03] ring-1 ring-slate-900/[0.06]">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-slate-900">생성된 테스트 사양</h2>
           <p className="mt-1 text-sm text-slate-500">
-            검증 결과를 바탕으로 자동 생성된 테스트 케이스예요.
+            요구사항 {allGroups.length}개 · 테스트 {testCases.length}개. 요구사항을 누르면 테스트가 펼쳐지고, 테스트를 누르면 사전조건과 절차를 볼 수 있어요.
           </p>
         </div>
-        <button
-          onClick={onExport}
-          className="flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
-        >
+        <Button variant="secondary" onClick={onExport} className="shrink-0">
           <Download className="h-4 w-4" />
           엑셀로 내보내기
-        </button>
+        </Button>
       </div>
 
-      <ul className="mt-4 space-y-3">
-        {testCases.map((tc) => {
-          const requirement = requirementsData?.requirements.find(
-            (r) => r.id === tc.requirement_id
-          );
-          return (
-            <li key={tc.id} className="rounded-xl border border-slate-100 bg-slate-50/70 transition-colors hover:border-slate-200 p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-slate-800">{tc.title}</p>
-                <span className="text-xs text-slate-400">{tc.id}</span>
-              </div>
-              {requirement && (
-                <p className="mt-1 text-xs text-slate-400">관련 요구사항: {requirement.feature}</p>
-              )}
-              <dl className="mt-3 grid grid-cols-1 gap-2 text-xs text-slate-600 sm:grid-cols-2">
-                <div>
-                  <dt className="font-medium text-slate-500">사전조건</dt>
-                  <dd className="mt-0.5">{tc.precondition || "-"}</dd>
-                </div>
-                <div>
-                  <dt className="font-medium text-slate-500">입력</dt>
-                  <dd className="mt-0.5">{tc.input || "-"}</dd>
-                </div>
-                <div className="sm:col-span-2">
-                  <dt className="font-medium text-slate-500">절차</dt>
-                  <dd className="mt-0.5 whitespace-pre-line">{tc.steps}</dd>
-                </div>
-                <div className="sm:col-span-2">
-                  <dt className="font-medium text-slate-500">기대 결과</dt>
-                  <dd className="mt-0.5">{tc.expected}</dd>
-                </div>
-                {tc.note && (
-                  <div className="sm:col-span-2">
-                    <dt className="font-medium text-slate-500">비고</dt>
-                    <dd className="mt-0.5 text-amber-600">{tc.note}</dd>
-                  </div>
-                )}
-              </dl>
-            </li>
-          );
-        })}
-      </ul>
+      <div className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center">
+        <SearchInput value={query} onSearch={setQuery} placeholder="테스트 ID, 제목, 입력값, 기대 결과 검색" className="flex-1" />
+        <button
+          onClick={() => setAll(!allOpen)}
+          className="shrink-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50"
+        >
+          {allOpen ? "모두 접기" : "모두 펼치기"}
+        </button>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        {focusReqId ? (
+          <button
+            onClick={onClearFocus}
+            className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-3 py-1.5 text-xs font-medium text-white"
+          >
+            {focusReqId} 의 테스트만 보는 중
+            <X className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <>
+            <FilterChip active={status === "all"} onClick={() => setStatus("all")} label="전체" count={allGroups.length} />
+            {statuses.map((s) => (
+              <FilterChip
+                key={s}
+                active={status === s}
+                onClick={() => setStatus(status === s ? "all" : s)}
+                label={s}
+                count={statusCounts[s]}
+                dot={VERIFICATION_VIEW.dot(s)}
+              />
+            ))}
+            <span className="ml-1 text-xs text-slate-400">요구사항의 판정 상태로 거르기</span>
+          </>
+        )}
+      </div>
+
+      <div className="mt-4 overflow-x-auto rounded-xl ring-1 ring-slate-100">
+        <table className="w-full min-w-[860px] table-fixed text-sm">
+          <colgroup>
+            <col className="w-44" />
+            <col className="w-[30%]" />
+            <col className="w-[20%]" />
+            <col />
+            <col className="w-16" />
+          </colgroup>
+          <thead className="bg-slate-50 text-left text-xs text-slate-500">
+            <tr>
+              <th className="px-4 py-2.5 font-medium">ID</th>
+              <th className="px-4 py-2.5 font-medium">테스트</th>
+              <th className="px-4 py-2.5 font-medium">입력</th>
+              <th className="px-4 py-2.5 font-medium">기대 결과</th>
+              <th className="w-16 px-4 py-2.5 font-medium">비고</th>
+            </tr>
+          </thead>
+          {groups.map((g) => {
+            const open = isOpen(g.reqId);
+            return (
+              <tbody key={g.reqId} className="border-t border-slate-200">
+                <tr
+                  onClick={() => setCollapsed((prev) => ({ ...prev, [g.reqId]: open }))}
+                  className={`cursor-pointer ${GROUP_ROW[VERIFICATION_STATUS_TONE[g.status] ?? "idle"]}`}
+                >
+                  <td colSpan={5} className="px-4 py-2.5">
+                    <span className="flex items-center gap-2">
+                      <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${open ? "" : "-rotate-90"}`} />
+                      <span className="font-mono text-xs text-slate-500">{g.reqId}</span>
+                      <span className="truncate font-semibold text-slate-800">{g.req?.feature}</span>
+                      <ResultTone tone={VERIFICATION_STATUS_TONE[g.status] ?? "idle"}>{g.status}</ResultTone>
+                      <span className="text-xs text-slate-400">테스트 {g.items.length}개</span>
+                    </span>
+                  </td>
+                </tr>
+                {open &&
+                  g.items.map((tc) => {
+                    const expanded = expandedTc === tc.id;
+                    return (
+                      <Fragment key={tc.id}>
+                        <tr
+                          onClick={() => setExpandedTc(expanded ? null : tc.id)}
+                          className={`cursor-pointer border-t border-slate-100 align-top transition-colors ${
+                            expanded ? "bg-blue-50/50" : "hover:bg-slate-50"
+                          }`}
+                        >
+                          <td className={`break-all px-4 py-2.5 font-mono text-[11px] ${expanded ? "text-blue-500" : "text-slate-400"}`}>
+                            {tc.id}
+                          </td>
+                          <td className={`px-4 py-2.5 text-slate-800 ${expanded ? "font-semibold" : ""}`}>{tc.title}</td>
+                          <td className="px-4 py-2.5 text-xs text-slate-600">{tc.input || "-"}</td>
+                          <td className="px-4 py-2.5 text-slate-600">{tc.expected}</td>
+                          <td className="px-4 py-2.5">
+                            {tc.note && (
+                              <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">비고</span>
+                            )}
+                          </td>
+                        </tr>
+                        {expanded && (
+                          <tr className="bg-blue-50/50">
+                            <td />
+                            <td colSpan={4} className="px-4 pb-4">
+                              <TestCaseDetail tc={tc} />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+              </tbody>
+            );
+          })}
+        </table>
+        {groups.length === 0 && (
+          <div className="flex min-h-40 items-center justify-center text-sm text-slate-400">조건에 맞는 테스트가 없어요.</div>
+        )}
+      </div>
+      {shownCount !== testCases.length && (
+        <p className="mt-3 text-xs text-slate-400">
+          전체 {testCases.length}개 중 <span className="font-semibold text-slate-600">{shownCount}개</span> 표시
+        </p>
+      )}
     </div>
   );
 }
+
+const GROUP_ROW = {
+  done: "bg-emerald-50/50 hover:bg-emerald-50",
+  partial: "bg-amber-50/60 hover:bg-amber-50",
+  missing: "bg-rose-50/50 hover:bg-rose-50",
+  idle: "bg-slate-50 hover:bg-slate-100",
+};
 
 function SettingsTab({ project, onRenamed, onDeleted }) {
   const [name, setName] = useState(project.name);
@@ -515,11 +837,15 @@ function SettingsTab({ project, onRenamed, onDeleted }) {
 export default function ProjectDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { project, requirements, testCases, loading, error, runPipeline, setProject } =
+  const { project, requirements, testCases, loading, error, runStages, runPipeline, setProject } =
     useAnalysisProject(id);
   const [activeNav, setActiveNav] = useState("dashboard");
   const contentRef = useRef(null);
   const [focusScreenId, setFocusScreenId] = useState(null);
+  const [focusTestReqId, setFocusTestReqId] = useState(null);
+  // 다른 탭(대시보드 등)에서 넘어올 때 고르거나 거를 것. 왼쪽 메뉴로 직접 옮기면 지운다.
+  const [resultsFocus, setResultsFocus] = useState(null);
+  const [requirementFocus, setRequirementFocus] = useState(null);
 
   // 아래로 스크롤한 상태에서 탭을 바꾸면 새 탭의 맨 위부터 보이게 한다
   const selectNav = (key) => {
@@ -534,6 +860,21 @@ export default function ProjectDetailPage() {
   const openScreen = (screenId) => {
     setFocusScreenId(screenId);
     selectNav("code");
+  };
+
+  const openResults = (focus) => {
+    setResultsFocus(focus);
+    selectNav("results");
+  };
+  const openRequirement = (reqId) => {
+    setRequirementFocus(reqId);
+    selectNav("requirements");
+  };
+
+  // 검증 결과 → 테스트 케이스 탭: 그 요구사항의 테스트만 걸러서 연다
+  const openTests = (reqId) => {
+    setFocusTestReqId(reqId);
+    selectNav("tests");
   };
 
   const goBack = () => navigate("/project");
@@ -559,14 +900,29 @@ export default function ProjectDetailPage() {
     );
   }
 
-  const done = proj.status === "done";
+  // 단계별 결과가 있는지는 서버가 알려 주는 개수로 판단한다 (단계를 탭마다 따로 돌리므로 status 만으로는 모른다)
+  const counts = proj.counts ?? {};
+  const running = proj.status === "running";
+  const runningStage = running ? proj.progress?.stage : null;
+  const hasRequirements = counts.requirements > 0;
+  const hasVerifications = counts.verifications > 0;
+  const hasTests = counts.test_cases > 0;
+  const needChecklist = counts.checklist > 0 ? "" : "요구사항 분석을 먼저 실행해 주세요.";
+  // 요구사항 분석 줄에 "화면 68 · 예외 23 …" 처럼 유형별 개수를 붙인다
+  const typeCounts = countBy(requirements?.requirements ?? [], (r) => r.requirement_type);
+  const typeSummary = Object.entries(typeCounts)
+    .filter(([t]) => TYPE_LABEL[t])
+    .sort(([, a], [, b]) => b - a)
+    .map(([t, n]) => `${TYPE_LABEL[t]} ${n}`)
+    .join(" · ");
   const navItems = [...SIDE_NAV, { key: "settings", label: "설정", icon: "Settings" }];
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header showBack onBack={goBack} overlay />
+      <Header showBack onBack={goBack} overlay wide />
 
       <PageHero
+        wide
         eyebrow="PROJECT"
         title={proj.name}
         description="프로젝트의 요구사항과 코드를 분석하고 AI를 통해 구현 상태를 검증하세요."
@@ -577,7 +933,7 @@ export default function ProjectDetailPage() {
         }
       />
 
-      <div className="relative mx-auto -mt-16 flex max-w-6xl flex-col gap-6 px-6 pb-20 lg:flex-row lg:items-start">
+      <div className="relative mx-auto -mt-16 flex max-w-7xl flex-col gap-6 px-6 pb-20 lg:flex-row lg:items-start">
         <aside className="shrink-0 animate-rise lg:sticky lg:top-24 lg:w-56">
           <Card className="p-2">
             <nav className="flex gap-1 overflow-x-auto lg:flex-col">
@@ -590,7 +946,11 @@ export default function ProjectDetailPage() {
                       <span className="mx-2 my-1 hidden h-px bg-slate-100 lg:block" />
                     )}
                     <button
-                      onClick={() => selectNav(item.key)}
+                      onClick={() => {
+                        setResultsFocus(null);
+                        setRequirementFocus(null);
+                        selectNav(item.key);
+                      }}
                       className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-all duration-200 lg:w-full ${
                         active
                           ? "bg-blue-50 font-semibold text-blue-700"
@@ -612,7 +972,7 @@ export default function ProjectDetailPage() {
             <StatCard
               label="요구사항 수"
               value={requirements ? `${requirements.summary.total}개` : "-"}
-              sub={done ? "분석 완료" : "분석 전"}
+              sub={hasRequirements ? "추출 완료" : "분석 전"}
               icon={ListChecks}
             />
             <StatCard
@@ -634,135 +994,136 @@ export default function ProjectDetailPage() {
 
           <div key={activeNav} className="min-h-[60vh] animate-fade-in">
             {activeNav === "dashboard" && (
-              <Card className="mt-6 p-6">
-                <h2 className="text-base font-bold text-slate-900">진행 단계</h2>
-                <div className="mt-6 overflow-x-auto pb-1">
-                  <PipelineStepper status={proj.status} stage={proj.progress?.stage} />
-                </div>
-              </Card>
+              <ProjectDashboard
+                project={proj}
+                requirements={requirements}
+                running={running}
+                onRunAll={() => {
+                  if (hasRequirements && !window.confirm("처음부터 전체를 다시 분석해요. 기존 결과는 모두 바뀌어요. 계속할까요?")) return;
+                  runPipeline();
+                }}
+                onOpenTab={selectNav}
+                onOpenResults={openResults}
+                onOpenRequirement={openRequirement}
+              />
             )}
 
-            {activeNav === "dashboard" && (
-              <Card className="mt-6 p-6">
-                <h2 className="text-base font-bold text-slate-900">구현 상태 분포</h2>
-                {done && requirements ? (
-                  <div className="mt-5 space-y-4">
-                    {Object.entries(requirements.summary)
-                      .filter(([key]) => key !== "total")
-                      .map(([status, count], i) => {
-                        const pct = requirements.summary.total
-                          ? Math.round((count / requirements.summary.total) * 100)
-                          : 0;
-                        return (
-                          <div key={status}>
-                            <div className="mb-1.5 flex items-center justify-between text-sm">
-                              <span className="text-slate-600">{status}</span>
-                              <span className="font-semibold text-slate-900">
-                                {count}개
-                                <span className="ml-1.5 font-normal text-slate-400">{pct}%</span>
-                              </span>
-                            </div>
-                            <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                              <div
-                                style={{ width: `${pct}%`, animationDelay: `${200 + i * 100}ms` }}
-                                className={`h-full origin-left animate-grow rounded-full ${
-                                  TONE_BAR[VERIFICATION_STATUS_TONE[status]] ?? TONE_BAR.idle
-                                }`}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-                ) : (
-                  <p className="mt-2 text-sm text-slate-400">
-                    분석이 완료되면 구현 상태 분포가 여기에 표시돼요.
-                  </p>
-                )}
-              </Card>
-            )}
-
-            {activeNav === "requirements" && (
-              <div className="mt-6">
-                {proj.status === "created" && (
-                  <Card className="relative overflow-hidden px-6 py-12 text-center">
-                    <div className="pointer-events-none absolute -top-24 left-1/2 h-48 w-96 -translate-x-1/2 rounded-full bg-blue-400/15 blur-3xl" />
-                    <span className="relative mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-linear-to-br from-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-600/30">
-                      <FileText className="h-6 w-6" />
-                    </span>
-                    <h2 className="relative mt-5 text-lg font-bold text-slate-900">
-                      분석할 준비가 됐어요
-                    </h2>
-                    <p className="relative mt-2 text-sm text-slate-500">
-                      기획서에서 요구사항을 추출하고, 코드와 비교해서 구현 상태를 판정합니다.
-                    </p>
-                    <Button size="lg" onClick={runPipeline} className="relative mt-6">
-                      <Play className="h-4 w-4" />
-                      분석 시작
-                    </Button>
-                  </Card>
-                )}
-
-                {proj.status === "running" && (
-                  <LoadingPanel
-                    text={`${proj.progress?.message ?? "분석 중이에요..."} (${
-                      proj.progress?.done ?? 0
-                    }/${proj.progress?.total ?? 0})`}
-                  />
-                )}
-
-                {proj.status === "error" && (
-                  <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-8 text-center">
-                    <AlertTriangle className="mx-auto h-7 w-7 text-rose-500" />
-                    <p className="mt-3 text-sm text-rose-600">
-                      {proj.error || "분석 중 오류가 발생했어요."}
-                    </p>
-                    <Button variant="danger" onClick={runPipeline} className="mt-5">
-                      다시 시도
-                    </Button>
-                  </div>
-                )}
-
-                {done && requirements && <RequirementsOverview requirementsData={requirements} />}
+            {activeNav !== "settings" && proj.status === "error" && (
+              <div className="mt-6 flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/60 p-5">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-500" />
+                <p className="text-sm text-rose-600">
+                  {proj.error || "분석 중 오류가 발생했어요."} 끝난 단계의 결과는 남아 있으니, 실패한 단계의 버튼을 다시 눌러 주세요.
+                </p>
               </div>
             )}
 
-            {activeNav === "code" && <CodeMapView projectId={proj.id} initialScreenId={focusScreenId} />}
+            {activeNav === "requirements" && (
+              <div>
+                <StageAction
+                  title="요구사항 분석"
+                  description={
+                    hasRequirements
+                      ? `요구사항 ${counts.requirements}개 · 체크리스트 ${counts.checklist}개${typeSummary ? ` · ${typeSummary}` : ""}`
+                      : "기획서에서 요구사항을 뽑고, 요구사항마다 확인할 체크리스트를 만들어요. 끝나면 아래에 바로 채워져요."
+                  }
+                  actionLabel={hasRequirements ? "다시 분석" : "요구사항 분석"}
+                  onRun={() => runStages(["extract", "checklist"])}
+                  running={running}
+                  progress={proj.progress}
+                  warning={
+                    hasVerifications || hasTests
+                      ? "요구사항을 다시 뽑으면 기존 판정과 테스트 케이스가 지워져요. 계속할까요?"
+                      : ""
+                  }
+                />
+                {!hasRequirements && ["extract", "checklist"].includes(runningStage) && (
+                  <div className="mt-6">
+                    <LoadingPanel text="기획서에서 요구사항을 뽑고 있어요" />
+                  </div>
+                )}
+                {hasRequirements && requirements && (
+                  <div className="mt-6">
+                    <RequirementsOverview
+                      key={requirementFocus ?? ""}
+                      requirementsData={requirements}
+                      focusReqId={requirementFocus}
+                      onOpenResults={openResults}
+                      onOpenCode={() => selectNav("code")}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeNav === "code" && (
+              <div>
+                <StageAction
+                  title="코드 분석 · 구현 여부 판정"
+                  description="요구사항마다 관련 화면과 코드를 골라 구현 여부를 판정해요. 결과는 검증 결과 탭에 나와요. 아래 코드 지도는 AI 없이 바로 보여요."
+                  actionLabel={hasVerifications ? "다시 판정" : "코드 분석 시작"}
+                  onRun={() => runStages(["verify"])}
+                  running={running}
+                  progress={proj.progress}
+                  blockedReason={needChecklist}
+                />
+                <CodeMapView projectId={proj.id} initialScreenId={focusScreenId} />
+              </div>
+            )}
 
             {activeNav === "results" && (
               <div className="mt-6">
-                {!done && (
+                {hasVerifications && requirements ? (
+                  <ComparisonResults
+                    key={JSON.stringify(resultsFocus)}
+                    focus={resultsFocus}
+                    requirementsData={requirements}
+                    projectId={proj.id}
+                    onOpenScreen={openScreen}
+                    testCounts={countBy(testCases ?? [], (tc) => tc.requirement_id)}
+                    onOpenTests={openTests}
+                  />
+                ) : runningStage === "verify" ? (
+                  <LoadingPanel
+                    text={`${proj.progress?.message ?? "판정 중이에요..."} (${proj.progress?.done ?? 0}/${proj.progress?.total ?? 0})`}
+                  />
+                ) : (
                   <EmptyState
                     icon={CheckCircle2}
                     title="아직 검증 결과가 없어요"
-                    description="요구사항 분석을 먼저 완료해야 코드 비교 검증 결과를 볼 수 있어요."
-                    actionLabel="요구사항 분석으로 이동"
-                    onAction={() => selectNav("requirements")}
+                    description="코드 분석 탭에서 판정을 실행하면 결과가 여기에 나와요."
+                    actionLabel="코드 분석 탭으로 이동"
+                    onAction={() => selectNav("code")}
                   />
-                )}
-                {done && requirements && (
-                  <ComparisonResults requirementsData={requirements} projectId={proj.id} onOpenScreen={openScreen} />
                 )}
               </div>
             )}
 
             {activeNav === "tests" && (
-              <div className="mt-6">
-                {!done && (
-                  <EmptyState
-                    icon={ClipboardList}
-                    title="아직 생성된 테스트 케이스가 없어요"
-                    description="분석이 완료되면 테스트 사양서가 자동으로 생성돼요."
-                    actionLabel="요구사항 분석으로 이동"
-                    onAction={() => selectNav("requirements")}
-                  />
+              <div>
+                <StageAction
+                  title="테스트 케이스 생성"
+                  description="요구사항과 체크리스트로 테스트 사양서를 만들어요. 판정을 먼저 하면 판정 결과가 비고에 함께 적혀요."
+                  actionLabel={hasTests ? "다시 생성" : "테스트 케이스 생성"}
+                  onRun={() => runStages(["tests"])}
+                  running={running}
+                  progress={proj.progress}
+                  blockedReason={needChecklist}
+                />
+                {hasTests && testCases && (
+                  <div className="mt-6">
+                    <TestCaseTable
+                      testCases={testCases}
+                      requirementsData={requirements}
+                      onExport={() => downloadTestSpec(proj.id)}
+                      focusReqId={focusTestReqId}
+                      onClearFocus={() => setFocusTestReqId(null)}
+                    />
+                  </div>
                 )}
-                {done && testCases && (
-                  <TestCasesList
-                    testCases={testCases}
-                    requirementsData={requirements}
-                    onExport={() => downloadTestSpec(proj.id)}
-                  />
+                {!hasTests && runningStage === "tests" && (
+                  <div className="mt-6">
+                    <LoadingPanel text="테스트 케이스를 만들고 있어요" />
+                  </div>
                 )}
               </div>
             )}

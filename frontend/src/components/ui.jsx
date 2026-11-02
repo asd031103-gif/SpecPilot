@@ -1,10 +1,11 @@
 import { useEffect } from "react";
+import { Loader2 } from "lucide-react";
 
 const BUTTON_VARIANTS = {
   primary:
-    "bg-blue-600 text-white shadow-sm shadow-blue-600/25 hover:bg-blue-500 hover:shadow-md hover:shadow-blue-600/30",
+    "bg-linear-to-b from-blue-500 to-blue-600 text-white shadow-md shadow-blue-600/30 ring-1 ring-inset ring-white/10 hover:from-blue-400 hover:to-blue-600 hover:shadow-lg hover:shadow-blue-600/35",
   secondary:
-    "border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50",
+    "bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/15 hover:bg-blue-100 hover:ring-blue-600/25",
   light: "bg-white text-slate-900 shadow-lg shadow-blue-500/20 hover:bg-blue-50",
   danger: "bg-rose-600 text-white hover:bg-rose-500",
 };
@@ -20,14 +21,25 @@ export function Button({
   size = "md",
   type = "button",
   className = "",
+  // true 면 앞에 도는 아이콘을 붙이고 누르지 못하게 한다
+  loading = false,
+  disabled,
+  children,
   ...props
 }) {
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]} ${className}`}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold transition-all duration-200 active:scale-[0.98] disabled:active:scale-100 ${
+        loading ? "cursor-wait" : "disabled:cursor-not-allowed disabled:opacity-50"
+      } ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]} ${className}`}
       {...props}
-    />
+    >
+      {loading && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
+      {children}
+    </button>
   );
 }
 

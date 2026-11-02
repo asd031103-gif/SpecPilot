@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { TYPE_LABEL, countBy } from "../hooks/useRequirementFilters";
 
-function Chip({ active, onClick, label, count, dot }) {
+export function FilterChip({ active, onClick, label, count, dot }) {
   return (
     <button
       onClick={onClick}
@@ -74,10 +74,94 @@ function Dropdown({ value, options, onChange }) {
   );
 }
 
-export function RequirementFilterBar({ filters }) {
-  // 입력창에는 치는 그대로 보여 주고, 검색에는 한글 조합이 끝난 글자만 넘긴다 ("빔" 같은 중간 글자 제외)
-  const [text, setText] = useState(filters.query);
+// 입력창에는 치는 그대로 보여 주고, 검색에는 한글 조합이 끝난 글자만 넘긴다 ("빔" 같은 중간 글자 제외)
+export function SearchInput({ value, onSearch, placeholder = "ID, 기능 이름, 원문으로 검색", className = "" }) {
+  const [text, setText] = useState(value);
   const composing = useRef(false);
+  return (
+    <div className={`relative ${className}`}>
+      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+      <input
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          if (!composing.current) onSearch(e.target.value);
+        }}
+        onCompositionStart={() => {
+          composing.current = true;
+        }}
+        onCompositionEnd={(e) => {
+          composing.current = false;
+          onSearch(e.currentTarget.value);
+        }}
+        placeholder={placeholder}
+        className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-10 pr-3 text-sm outline-none transition-all duration-200 hover:border-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+      />
+    </div>
+  );
+}
+
+// 영역 칩 (로그인 · 공지사항 …). 영역이 둘 이상일 때만 보인다
+function AreaChips({ filters }) {
+  const keys = Object.keys(filters.areaCounts ?? {});
+  if (keys.length < 2) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      <AreaChip active={filters.area === "all"} onClick={() => filters.setArea("all")} label="모든 영역" count={filters.total} />
+      {keys.map((key) => (
+        <AreaChip
+          key={key}
+          active={filters.area === key}
+          onClick={() => filters.setArea(filters.area === key ? "all" : key)}
+          label={filters.areaNames[key]}
+          count={filters.areaCounts[key]}
+        />
+      ))}
+    </div>
+  );
+}
+
+// 상태 칩(검은색)과 구분되게 파란 계열로
+function AreaChip({ active, onClick, label, count }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition-all duration-200 ${
+        active ? "bg-blue-600 text-white ring-blue-600" : "bg-blue-50 text-blue-700 ring-blue-600/15 hover:bg-blue-100"
+      }`}
+    >
+      {label}
+      <span className={active ? "text-white/70" : "text-blue-400"}>{count}</span>
+    </button>
+  );
+}
+
+// 좁은 목록 칸(검증 결과의 왼쪽 목록)용: 영역 칩, 상태 칩, 검색
+export function CompactFilterBar({ filters }) {
+  const { view } = filters;
+  const statuses = Object.keys(filters.statusCounts).sort((a, b) => view.rank(a) - view.rank(b));
+  return (
+    <div className="space-y-3">
+      <SearchInput value={filters.query} onSearch={filters.setQuery} placeholder="ID, 기능, 원문 검색" />
+      <AreaChips filters={filters} />
+      <div className="flex flex-wrap gap-1.5">
+        <FilterChip active={filters.status === "all"} onClick={() => filters.setStatus("all")} label="전체" count={filters.total} />
+        {statuses.map((s) => (
+          <FilterChip
+            key={s}
+            active={filters.status === s}
+            onClick={() => filters.setStatus(filters.status === s ? "all" : s)}
+            label={s}
+            count={filters.statusCounts[s]}
+            dot={view.dot(s)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function RequirementFilterBar({ filters }) {
   const { view } = filters;
   const statuses = Object.keys(filters.statusCounts).sort((a, b) => view.rank(a) - view.rank(b));
   const types = Object.keys(filters.typeCounts).filter((t) => TYPE_LABEL[t]);
@@ -85,14 +169,14 @@ export function RequirementFilterBar({ filters }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        <Chip
+        <FilterChip
           active={filters.status === "all"}
           onClick={() => filters.setStatus("all")}
           label="전체"
           count={filters.total}
         />
         {statuses.map((s) => (
-          <Chip
+          <FilterChip
             key={s}
             active={filters.status === s}
             onClick={() => filters.setStatus(filters.status === s ? "all" : s)}
@@ -104,25 +188,7 @@ export function RequirementFilterBar({ filters }) {
       </div>
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              if (!composing.current) filters.setQuery(e.target.value);
-            }}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={(e) => {
-              composing.current = false;
-              filters.setQuery(e.currentTarget.value);
-            }}
-            placeholder="ID, 기능 이름, 원문으로 검색"
-            className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-10 pr-3 text-sm outline-none transition-all duration-200 hover:border-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
-          />
-        </div>
+        <SearchInput value={filters.query} onSearch={filters.setQuery} className="flex-1" />
 
         <Dropdown
           value={filters.type}
@@ -158,11 +224,11 @@ export function RequirementFilterBar({ filters }) {
   );
 }
 
-function StatusMiniBar({ items, view }) {
+function StatusMiniBar({ items, view, compact }) {
   const counts = countBy(items, view.statusOf);
   const statuses = Object.keys(counts).sort((a, b) => view.rank(a) - view.rank(b));
   return (
-    <span className="ml-auto flex h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-slate-100 sm:w-28">
+    <span className={`ml-auto flex h-1.5 shrink-0 overflow-hidden rounded-full bg-slate-100 ${compact ? "w-10" : "w-20 sm:w-28"}`}>
       {statuses.map((s) => (
         <span
           key={s}
@@ -176,7 +242,8 @@ function StatusMiniBar({ items, view }) {
 }
 
 // 묶음마다 접고 펼 수 있는 목록. renderItem 은 <li key=...> 를 돌려준다.
-export function GroupedRequirementList({ filters, renderItem, listClassName = "space-y-2" }) {
+// compact: 좁은 칸용. 묶음 이름(화면 경로 등)을 자르지 않고 줄바꿈하고, 상태 막대를 줄인다.
+export function GroupedRequirementList({ filters, renderItem, listClassName = "space-y-2", compact = false }) {
   const { groups, view } = filters;
   const [collapsed, setCollapsed] = useState({});
 
@@ -210,11 +277,16 @@ export function GroupedRequirementList({ filters, renderItem, listClassName = "s
                   open ? "" : "-rotate-90"
                 }`}
               />
-              <span className="truncate text-sm font-semibold text-slate-800">{group.label}</span>
+              <span
+                title={group.label}
+                className={`text-sm font-semibold text-slate-800 ${compact ? "min-w-0 break-all" : "truncate"}`}
+              >
+                {group.label}
+              </span>
               <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
                 {group.items.length}
               </span>
-              <StatusMiniBar items={group.items} view={view} />
+              <StatusMiniBar items={group.items} view={view} compact={compact} />
             </button>
             {open && (
               <ul className={`animate-fade-in px-3 pb-3 ${listClassName}`}>

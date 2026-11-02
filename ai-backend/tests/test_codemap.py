@@ -392,6 +392,20 @@ def _layout_project(tmp_path: Path) -> None:
     })
 
 
+def test_llm_answers_with_screen_name_instead_of_key_are_accepted():
+    """목록 키(S1) 대신 화면 이름·경로로 답해도 그 화면을 고른 것으로 본다. 이름이 겹치면 고르지 않는다."""
+    from specpilot.codemap.navigator import name_index, resolve_key
+
+    keys = {"S1": "a.html#(template)", "S2": "b.html#(template)"}
+    names = name_index([("mypage/index", "a.html#(template)"), ("/mypage", "a.html#(template)"),
+                        ("list", "b.html#(template)"), ("list", "c.html#(template)")])
+    assert resolve_key("[S2]", keys, names) == "b.html#(template)"
+    assert resolve_key(" mypage/index ", keys, names) == "a.html#(template)"
+    assert resolve_key("/mypage", keys, names) == "a.html#(template)"
+    assert resolve_key("list", keys, names) is None   # 두 노드가 같은 이름
+    assert resolve_key("auth.js", keys, names) is None
+
+
 def test_css_rules_are_parsed_with_lines():
     from specpilot.codemap.styles import parse_css
 

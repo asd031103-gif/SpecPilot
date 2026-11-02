@@ -16,6 +16,8 @@ const IGNORE_FILES = new Set([
   "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "composer.lock", "Gemfile.lock", "poetry.lock", "Cargo.lock",
 ]);
 const IGNORE_SUFFIXES = [".min.js", ".min.css", ".map", ".d.ts"];
+// 확장자로는 걸러지지만 서버가 Spring 프로젝트인지 알아보는 데 필요한 빌드 파일 (spring_indexer.is_spring_project)
+const BUILD_FILES = new Set(["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]);
 
 const extensionOf = (name) => {
   const dot = name.lastIndexOf(".");
@@ -26,7 +28,8 @@ function isCodePath(path) {
   const parts = path.split("/");
   const name = parts[parts.length - 1];
   if (parts.slice(0, -1).some((part) => IGNORE_DIRS.has(part))) return false;
-  if (IGNORE_FILES.has(name) || IGNORE_SUFFIXES.some((suffix) => name.toLowerCase().endsWith(suffix))) return false;
+  if (BUILD_FILES.has(name)) return true;
+  if (IGNORE_FILES.has(name) ||IGNORE_SUFFIXES.some((suffix) => name.toLowerCase().endsWith(suffix))) return false;
   return CODE_EXTENSIONS.has(extensionOf(name));
 }
 

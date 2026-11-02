@@ -1,7 +1,7 @@
 """DB 읽기/쓰기 함수 모음. API 와 파이프라인은 이 함수들만 쓴다."""
 from __future__ import annotations
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from specpilot.db.models import ChecklistItemRow, LLMCallRow, Project, RequirementRow, TestCaseRow, VerificationRow
@@ -133,9 +133,43 @@ def load_result(session: Session, project_id: int) -> RunResult:
     return result
 
 
+def result_counts(session: Session, project_id: int) -> dict:
+    """단계별 결과가 몇 개 있는지. 화면이 어느 탭을 채우고 어느 버튼을 열지 정하는 데 쓴다."""
+    def _count(table) -> int:
+        return session.scalar(select(func.count()).select_from(table).where(table.project_id == project_id)) or 0
+
+    return {
+        "requirements": _count(RequirementRow),
+        "checklist": _count(ChecklistItemRow),
+        "verifications": _count(VerificationRow),
+        "test_cases": _count(TestCaseRow),
+    }
+
+
+# LLM 호출 단계(config.STAGE_CONFIG) -> 화면의 4단계. 코드 요약·화면 고르기는 판정 단계를 돌릴 때 함께 부른다.
+PIPELINE_STEP_OF = {
+    "extract_requirements": "extract",
+    "make_checklist": "checklist",
+    "summarize_components": "verify",
+    "summarize_screens": "verify",
+    "select_screens": "verify",
+    "select_components": "verify",
+    "verify": "verify",
+    "gen_tests": "tests",
+}
+
+
 def usage_summary(session: Session, project_id: int) -> dict:
     rows = list(session.scalars(select(LLMCallRow).where(LLMCallRow.project_id == project_id)))
+    by_step: dict[str, dict] = {}
+    for r in rows:
+        step = by_step.setdefault(PIPELINE_STEP_OF.get(r.stage, r.stage), {"calls": 0, "cost_usd": 0.0})
+        step["calls"] += 1
+        step["cost_usd"] += r.cost_usd
+    for step in by_step.values():
+        step["cost_usd"] = round(step["cost_usd"], 4)
     return {
+        "by_step": by_step,
         "calls": len(rows),
         "input_tokens": sum(r.input_tokens for r in rows),
         "output_tokens": sum(r.output_tokens for r in rows),

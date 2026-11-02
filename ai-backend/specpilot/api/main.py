@@ -72,6 +72,7 @@ def _project_view(project, session) -> dict:
         "scope_paths": project.scope_paths,
         "created_at": project.created_at.isoformat(),
         "usage": repo.usage_summary(session, project.id),
+        "counts": repo.result_counts(session, project.id),
     }
 
 
@@ -89,6 +90,12 @@ def _run_project(project_id: int, stages: list[str], scope_paths: list[str] | No
         def progress(stage: str, done: int, total: int, message: str) -> None:
             repo.set_status(session, project_id, "running", progress={"stage": stage, "done": done, "total": total, "message": message})
 
+        def stage_done(stage: str, partial) -> None:
+            # 단계마다 저장해서 화면이 끝난 단계의 결과부터 보여 준다.
+            # 호출 기록은 저장할 때마다 추가되므로, 저장한 기록은 비워 두 번 들어가지 않게 한다.
+            repo.save_result(session, project_id, partial)
+            partial.usage.records.clear()
+
         repo.set_status(session, project_id, "running", progress={"stage": stages[0], "done": 0, "total": 0, "message": "시작"})
         result = run_pipeline(
             spec_text,
@@ -99,6 +106,7 @@ def _run_project(project_id: int, stages: list[str], scope_paths: list[str] | No
             progress=progress,
             parallel=parallel,
             source_document=Path(project.spec_path).name,
+            on_stage_done=stage_done,
         )
         repo.save_result(session, project_id, result)
         repo.set_status(session, project_id, "done", progress={"stage": "done", "done": 1, "total": 1, "message": "완료"})
@@ -250,6 +258,12 @@ def run_project(project_id: int, body: RunRequest, background: BackgroundTasks, 
         bad = [s for s in body.stages if s not in ALL_STAGES]
         if bad:
             raise HTTPException(400, f"알 수 없는 단계: {bad} (가능: {list(ALL_STAGES)})")
+        # 탭마다 단계를 따로 돌리므로, 앞 단계 결과가 없으면 백그라운드에서 실패하기 전에 여기서 알려 준다
+        counts = repo.result_counts(session, project_id)
+        if "extract" not in body.stages and "checklist" in body.stages and not counts["requirements"]:
+            raise HTTPException(400, "요구사항이 없습니다. 요구사항 분석을 먼저 실행하세요")
+        if "checklist" not in body.stages and {"verify", "tests"} & set(body.stages) and not counts["checklist"]:
+            raise HTTPException(400, "요구사항 분석(체크리스트)이 아직 없습니다. 요구사항 분석을 먼저 실행하세요")
         repo.set_status(session, project_id, "running", progress={"stage": body.stages[0], "done": 0, "total": 0, "message": "대기"})
     finally:
         session.close()

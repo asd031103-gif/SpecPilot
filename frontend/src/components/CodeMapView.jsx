@@ -267,7 +267,7 @@ export default function CodeMapView({ projectId, initialScreenId }) {
         )}
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
         <Card className="h-fit p-3 lg:sticky lg:top-24">
           <div className="relative mb-2">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />

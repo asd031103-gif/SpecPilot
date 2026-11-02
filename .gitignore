@@ -2,3 +2,10 @@
 .vscode/settings.json
 
 node_modules/
+
+# docker compose 비밀번호
+.env
+
+# EC2 배포 설정 (인스턴스 ID, 키 경로)
+deploy/aws.env
+deploy/site-password.txt

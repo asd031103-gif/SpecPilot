@@ -31,6 +31,23 @@ def clean_key(key: str) -> str:
     return key.strip().strip("[]().:").strip()
 
 
+def name_index(pairs: list[tuple[str, str]]) -> dict[str, str]:
+    """(이름, 노드 ID) 목록 -> 이름으로 찾는 표. 두 노드가 같은 이름이면 어느 쪽인지 모르므로 뺀다."""
+    index: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for name, nid in pairs:
+        if name in index and index[name] != nid:
+            ambiguous.add(name)
+        index.setdefault(name, nid)
+    return {k: v for k, v in index.items() if k not in ambiguous}
+
+
+def resolve_key(key: str, keys: dict[str, str], names: dict[str, str]) -> str | None:
+    """LLM 이 고른 키 -> 노드 ID. 목록 키(S3) 대신 이름·경로(mypage/index, /mypage)로 답한 것도 받는다.
+    Haiku 5.5 는 화면 고르기 답의 16% 를 이름으로 썼다 (2026-10-30 실측). 버리면 '화면을 못 찾음' 으로 끝난다."""
+    return keys.get(clean_key(key)) or names.get(key.strip())
+
+
 class Pick(BaseModel):
     key: str
     reason: str
@@ -105,9 +122,11 @@ def llm_screen_selector(req: Requirement, items: list[ChecklistItem], cm: CodeMa
     question = requirement_block(req, items) + f"\n\n고를 수 있는 화면은 최대 {SELECT_MAX_SCREENS}개입니다."
     result, usage = call_llm("select_screens", [listing, question], ScreenSelection, cache_until_block=1)
     usage.requirement_id = req.id
+    names = name_index([(cm.nodes[sid].name, sid) for sid in keys.values()]
+                       + [(route, sid) for sid in keys.values() for route in cm.screens[sid].routes])
     picked, log = [], []
     for p in result.screens:
-        sid = keys.get(clean_key(p.key))
+        sid = resolve_key(p.key, keys, names)
         if sid and sid not in picked and len(picked) < SELECT_MAX_SCREENS:
             picked.append(sid)
             log.append({"id": sid, "reason": p.reason})
@@ -146,9 +165,10 @@ def select_code(
     result, usage = call_llm("select_components", [listing, requirement_block(req, items)], ComponentSelection)
     usage.requirement_id = req.id
     sel.usages.append(usage)
+    names = name_index([(cm.nodes[nid].name, nid) for nid in keys.values()])
     comp_log = []
     for p in result.components:
-        nid = keys.get(clean_key(p.key))
+        nid = resolve_key(p.key, keys, names)
         if nid and nid not in sel.components:
             sel.components.append(nid)
             comp_log.append({"id": nid, "reason": p.reason})

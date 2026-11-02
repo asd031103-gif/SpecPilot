@@ -29,7 +29,7 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
 DEFAULT_MODEL = os.getenv("SPECPILOT_MODEL", "claude-sonnet-5")
 # 코드 요약·화면/컴포넌트 선택처럼 양이 많고 단순한 일에 쓰는 저렴한 모델
-CHEAP_MODEL = os.getenv("SPECPILOT_CHEAP_MODEL", "claude-haiku-4-5")
+CHEAP_MODEL = os.getenv("SPECPILOT_CHEAP_MODEL", "claude-haiku-5-5")
 
 # Java 백엔드(로그인/회원가입) 주소. 여기 /api/auth/validate 로 토큰을 검증한다.
 JAVA_AUTH_URL = os.getenv("JAVA_AUTH_URL", "http://localhost:8080")
@@ -80,6 +80,8 @@ PRICES: dict[str, dict[str, float]] = {
     "claude-sonnet-5":  {"input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.50},
     "claude-opus-5":    {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
     "claude-haiku-4-5": {"input": 1.0, "output": 5.0, "cache_read": 0.10, "cache_write": 1.25},
+    # 프롬프트 10만 토큰 이하 단가. 넘으면 5배($0.50/$2.50)지만 요약·고르기 호출은 몇천 토큰이라 해당하지 않는다.
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
 }
 
 # 판정 호출 한 번에 묶을 체크리스트 항목 수. 항목이 이보다 많으면 여러 번에 나눠 부른다.

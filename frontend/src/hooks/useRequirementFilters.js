@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { VERIFICATION_STATUS_TONE } from "../data/mockData";
+import { buildAreas, specScreenOf } from "../utils/requirementArea";
 
 // Python schemas.RequirementType
 export const TYPE_LABEL = {
@@ -27,16 +28,9 @@ const GROUP_TYPE = { key: "type", label: "유형별" };
 const GROUP_SCREEN = { key: "screen", label: "화면별" };
 const GROUP_NONE = { key: "none", label: "묶지 않기" };
 
-// 판정 때 AI가 고른 화면 (RunResult.code_selection). 첫 화면이 가장 관련 높은 화면이다.
-const NO_SCREEN = "(화면 못 찾음)";
-const NOT_SELECTED = "판정 전";
-function screenOf(r) {
-  const selection = r.code_selection;
-  if (!selection) return NOT_SELECTED;
-  const [main] = selection.screens;
-  if (!main) return NO_SCREEN;
-  return main.routes[0] ? `${main.routes[0]} · ${main.name}` : main.name;
-}
+// "화면별" 묶음: 기획서에 적힌 화면 이름 (공지사항 목록, 로그인(이메일) …). 코드 주소는 상세의 "자세히" 에서 본다
+const NO_SCREEN = "(화면 이름 없음)";
+const screenOf = (r) => specScreenOf(r) || NO_SCREEN;
 
 // 목록을 어떤 "상태" 로 거르고 정렬할지. 탭마다 보는 관점이 다르다.
 // - 검증 결과: 코드와 비교한 판정. 문제가 큰 판정부터 위로
@@ -72,10 +66,13 @@ export function countBy(items, keyOf) {
 
 const SEARCH_DELAY_MS = 250;
 
-export function useRequirementFilters(requirements, view = VERIFICATION_VIEW) {
-  const [status, setStatus] = useState("all");
+// initial: 처음 거르기·묶음 (예: 대시보드에서 "불일치" 를 눌러 들어올 때 { status: "불일치" })
+//          withAreas: true 면 영역(로그인·공지사항 …) 칩으로 거를 수 있다 (검증 결과 탭)
+export function useRequirementFilters(requirements, view = VERIFICATION_VIEW, initial = {}) {
+  const [status, setStatus] = useState(initial.status ?? "all");
+  const [area, setArea] = useState("all");
   const [type, setType] = useState("all");
-  const [groupBy, setGroupBy] = useState("source");
+  const [groupBy, setGroupBy] = useState(initial.groupBy ?? "source");
   const [query, setQuery] = useState("");
   // 타자를 칠 때마다 목록이 바뀌지 않도록, 입력이 잠깐 멈췄을 때만 검색에 반영한다
   const [appliedQuery, setAppliedQuery] = useState("");
@@ -89,12 +86,24 @@ export function useRequirementFilters(requirements, view = VERIFICATION_VIEW) {
     () => countBy(requirements, (r) => r.requirement_type),
     [requirements]
   );
+  const areas = useMemo(
+    () => (initial.withAreas ? buildAreas(requirements) : buildAreas([])),
+    [requirements, initial.withAreas]
+  );
+  const areaCounts = useMemo(() => {
+    const counts = countBy(requirements, areas.keyOf);
+    delete counts[""];
+    return counts;
+  }, [requirements, areas]);
+  // 요구사항의 영역 이름 (없으면 "")
+  const areaOf = (r) => areas.labels[areas.keyOf(r)] ?? "";
 
   const groups = useMemo(() => {
     const q = appliedQuery.trim().toLowerCase();
     const filtered = requirements
       .filter((r) => status === "all" || view.statusOf(r) === status)
       .filter((r) => type === "all" || r.requirement_type === type)
+      .filter((r) => area === "all" || areas.keyOf(r) === area)
       .filter(
         (r) =>
           !q ||
@@ -120,11 +129,14 @@ export function useRequirementFilters(requirements, view = VERIFICATION_VIEW) {
       if (!byKey.has(key)) byKey.set(key, []);
       byKey.get(key).push(r);
     }
-    const pinned = { [NO_SCREEN]: -1, [NOT_SELECTED]: 1 };
+    const pinned = { [NO_SCREEN]: 1 };
+    // 화면별은 기획서 순서(그 화면의 가장 앞 요구사항 ID)로, 나머지는 이름순
+    const firstId = (items) => items.map((r) => r.id).sort(collator.compare)[0];
+    const order = groupBy === "screen" ? ([, a], [, b]) => collator.compare(firstId(a), firstId(b)) : ([a], [b]) => collator.compare(a, b);
     return [...byKey.entries()]
-      .sort(([a], [b]) => (pinned[a] ?? 0) - (pinned[b] ?? 0) || collator.compare(a, b))
+      .sort((x, y) => (pinned[x[0]] ?? 0) - (pinned[y[0]] ?? 0) || order(x, y))
       .map(([key, items]) => ({ key, label: key, items }));
-  }, [requirements, view, status, type, groupBy, appliedQuery]);
+  }, [requirements, view, status, type, area, areas, groupBy, appliedQuery]);
 
   return {
     view,
@@ -140,6 +152,11 @@ export function useRequirementFilters(requirements, view = VERIFICATION_VIEW) {
     setQuery,
     statusCounts,
     typeCounts,
+    area,
+    setArea,
+    areaNames: areas.labels,
+    areaCounts,
+    areaOf,
     groups,
   };
 }

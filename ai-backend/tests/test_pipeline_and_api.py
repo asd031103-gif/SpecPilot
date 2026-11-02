@@ -61,7 +61,7 @@ def test_verify_with_codemap_on_thinktree_spring(fake_llm, thinktree, tmp_path):
     assert not any(c["cached"] for c in fake_llm.calls if c["schema"] == "VerificationList")
     # 단계별 모델: 선택은 저렴한 모델, 판정은 상위 모델
     model = {c["schema"]: c["model"] for c in fake_llm.calls}
-    assert model["ScreenSelection"] == "claude-haiku-4-5" and model["VerificationList"] == "claude-sonnet-5"
+    assert model["ScreenSelection"] == "claude-haiku-5-5" and model["VerificationList"] == "claude-sonnet-5"
 
     # 요구사항 단위 사용량
     by_req = result.usage.summary()["by_requirement"]
