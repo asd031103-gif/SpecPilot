@@ -101,11 +101,66 @@ def _read_xlsx(path: Path) -> str:
     return "\n".join(parts)
 
 
+_MARKER_TEXT = re.compile(r"^(?:[A-Z]|\d{1,2})$")
+_EMU_PER_INCH = 914400
+_MARKER_MAX_GAP = 0.12 * _EMU_PER_INCH     # 이보다 멀면 붙이지 않는다 (엉뚱한 글자를 붙이는 것보다 낫다)
+_MARKER_MAX_SIZE = 0.3 * _EMU_PER_INCH
+# 마커를 감싸는 상자가 이보다 높으면(여러 줄) 배경(팝업 뒤 본문 등)으로 본다. 넓이로 보면 긴 한 줄 입력 칸(4.2x0.16)까지 걸러졌다.
+_ENCLOSING_MAX_HEIGHT = 0.4 * _EMU_PER_INCH
+
+
+def _is_marker(shape) -> bool:
+    """색 칠한 작은 도형 안의 기호 한 글자/숫자. 채우기 없는 글상자(목록의 게시물 번호 등)는 마커가 아니다."""
+    from pptx.enum.dml import MSO_FILL
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    if shape.shape_type != MSO_SHAPE_TYPE.AUTO_SHAPE or not shape.has_text_frame:
+        return False
+    if not _MARKER_TEXT.match(shape.text_frame.text.strip()):
+        return False
+    if (shape.width or 0) > _MARKER_MAX_SIZE or (shape.height or 0) > _MARKER_MAX_SIZE:
+        return False
+    try:
+        return shape.fill.type == MSO_FILL.SOLID
+    except Exception:
+        return False
+
+
+def _marker_neighbors(shapes: list) -> dict[int, str]:
+    """마커 도형 id -> 가장 가까운 글자 (마커가 아닌 글자 상자 중)."""
+    def box(s):
+        left, top = s.left or 0, s.top or 0
+        return left, top, left + (s.width or 0), top + (s.height or 0)
+
+    texts = [s for s in shapes if getattr(s, "has_text_frame", False) and s.has_text_frame
+             and s.text_frame.text.strip() and not _MARKER_TEXT.match(s.text_frame.text.strip())]
+    out: dict[int, str] = {}
+    for m in (s for s in shapes if _is_marker(s)):
+        l, t, r, b = box(m)
+        cx, cy = (l + r) / 2, (t + b) / 2
+        best, best_gap = None, None
+        for s in texts:
+            sl, st, sr, sb = box(s)
+            inside = sl <= cx <= sr and st <= cy <= sb
+            if inside and (sb - st) > _ENCLOSING_MAX_HEIGHT:
+                continue
+            gap = 0.0 if inside else ((max(sl - cx, 0, cx - sr)) ** 2 + (max(st - cy, 0, cy - sb)) ** 2) ** 0.5
+            if best_gap is None or gap < best_gap:
+                best, best_gap = s, gap
+        if best is not None and best_gap <= _MARKER_MAX_GAP:
+            out[id(m)] = " ".join(best.text_frame.text.split())[:40]
+    return out
+
+
 def _read_pptx(path: Path) -> str:
     """화면설계서 형태의 PPT. 슬라이드마다 텍스트 상자와 표를 위->아래, 왼쪽->오른쪽 순서로 읽는다.
 
     표는 셀을 탭으로 이어 붙인다. 화면설계서의 규칙 표(번호 | 설명)와 버튼 표(A | 동작)가 여기서 나온다.
     그림(목업)은 텍스트로 나오지 않는다. 그림 안의 규칙이 필요해지면 슬라이드 이미지를 LLM 에 같이 넣는 확장이 필요하다.
+
+    마커(화면 위에 붙인 'A', '1' 같은 색 칠한 작은 배지)에는 가장 가까운 글자를 붙인다: "A (옆: 공지사항 목록 > 공지사항 상세)".
+    글자만 순서대로 늘어놓으면 마커가 어느 요소를 가리키는지 모델이 순서로 짐작하다 틀린다
+    (2026-11-12: 브레드크럼 옆의 A 를 다른 슬라이드의 'A = 로그아웃' 으로 읽음).
     """
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -124,7 +179,9 @@ def _read_pptx(path: Path) -> str:
     prs = Presentation(str(path))
     for i, slide in enumerate(prs.slides, start=1):
         lines: list[str] = [f"--- slide {i} ---"]
-        for shape in sorted(walk(slide.shapes), key=position):
+        shapes = list(walk(slide.shapes))
+        near = _marker_neighbors(shapes)
+        for shape in sorted(shapes, key=position):
             if getattr(shape, "has_table", False) and shape.has_table:
                 lines.append("[표]")
                 for row_index, row in enumerate(shape.table.rows, start=1):
@@ -134,7 +191,9 @@ def _read_pptx(path: Path) -> str:
                         lines.append(f"[표 행 {row_index}]\t" + "\t".join(cells))
             elif getattr(shape, "has_text_frame", False) and shape.has_text_frame:
                 text = shape.text_frame.text.strip()
-                if text:
+                if text and id(shape) in near:
+                    lines.append(f"{text} (옆: {near[id(shape)]})")
+                elif text:
                     lines.append(text)
         if slide.has_notes_slide:
             notes = slide.notes_slide.notes_text_frame.text.strip()
