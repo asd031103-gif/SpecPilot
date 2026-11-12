@@ -8,6 +8,9 @@ import {
   ClipboardList,
   Settings,
   Trash2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  FileCode2,
   ChevronDown,
   Loader2,
   Save,
@@ -28,6 +31,7 @@ import { Button, Card, StatCard, StatusBadge, ResultTone } from "../components/u
 import ProjectDashboard from "../components/ProjectDashboard";
 import RequirementMasterDetail from "../components/RequirementMasterDetail";
 import CodeMapView from "../components/CodeMapView";
+import CodeReview from "../components/code-review/CodeReview";
 import CodeSelection, { AreaTag } from "../components/CodeSelection";
 import { FilterChip, SearchInput } from "../components/RequirementFilters";
 import {
@@ -54,6 +58,7 @@ const ICONS = {
   FileText,
   Code2,
   CheckCircle2,
+  FileCode2,
   ClipboardList,
   Settings,
 };
@@ -840,6 +845,21 @@ export default function ProjectDetailPage() {
   const { project, requirements, testCases, loading, error, runStages, runPipeline, setProject } =
     useAnalysisProject(id);
   const [activeNav, setActiveNav] = useState("dashboard");
+  // 왼쪽 메뉴 접기 (아이콘만). 이 브라우저에 기억해 다음에 열어도 그대로
+  const [menuMin, setMenuMin] = useState(() => {
+    try { return localStorage.getItem("sp-menu-min") === "1"; } catch { return false; }
+  });
+  // 코드 검토 탭은 편집기 폭이 필요해서 들어갈 때마다 메뉴를 접은 채로 시작한다 (기억한 설정과 별개)
+  const [reviewMenuMin, setReviewMenuMin] = useState(true);
+  const [reviewFull, setReviewFull] = useState(false); // 코드 검토 전체 화면이면 고정 헤더 위로 올린다
+  const mini = activeNav === "review" ? reviewMenuMin : menuMin;
+  const toggleMenu = () => {
+    if (activeNav === "review") return setReviewMenuMin((v) => !v);
+    setMenuMin((v) => {
+      try { localStorage.setItem("sp-menu-min", v ? "0" : "1"); } catch { /* 기억 못 해도 동작은 같다 */ }
+      return !v;
+    });
+  };
   const contentRef = useRef(null);
   const [focusScreenId, setFocusScreenId] = useState(null);
   const [focusTestReqId, setFocusTestReqId] = useState(null);
@@ -850,10 +870,12 @@ export default function ProjectDetailPage() {
   // 아래로 스크롤한 상태에서 탭을 바꾸면 새 탭의 맨 위부터 보이게 한다
   const selectNav = (key) => {
     setActiveNav(key);
+    if (key === "review") setReviewMenuMin(true);
     const el = contentRef.current;
     if (!el) return;
     const top = el.getBoundingClientRect().top + window.scrollY - 96; // 고정 헤더 높이만큼 여유
-    if (window.scrollY > top) window.scrollTo({ top });
+    // 코드 검토는 편집기가 화면을 꽉 채우도록 항상 맞춰 내린다
+    if (key === "review" || window.scrollY > top) window.scrollTo({ top, behavior: key === "review" ? "smooth" : "auto" });
   };
 
   // 검증 결과 → 코드 분석 탭: 판정에 쓴 화면을 고른 채로 연다
@@ -933,9 +955,16 @@ export default function ProjectDetailPage() {
         }
       />
 
-      <div className="relative mx-auto -mt-16 flex max-w-7xl flex-col gap-6 px-6 pb-20 lg:flex-row lg:items-start">
-        <aside className="shrink-0 animate-rise lg:sticky lg:top-24 lg:w-56">
+      <div className="relative mx-auto -mt-16 flex max-w-[1320px] flex-col gap-6 px-6 pb-20 lg:flex-row lg:items-start">
+        <aside className={`shrink-0 animate-rise transition-[width] duration-200 lg:sticky lg:top-24 ${mini ? "lg:w-14" : "lg:w-56"}`}>
           <Card className="p-2">
+            <button
+              onClick={toggleMenu}
+              title={mini ? "메뉴 펼치기" : "메뉴 접기"}
+              className={`mb-1 hidden w-full items-center gap-2 rounded-xl py-2 text-xs text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-700 lg:flex ${mini ? "justify-center" : "px-3"}`}
+            >
+              {mini ? <PanelLeftOpen className="h-4 w-4" /> : <><PanelLeftClose className="h-4 w-4" />메뉴 접기</>}
+            </button>
             <nav className="flex gap-1 overflow-x-auto lg:flex-col">
               {navItems.map((item) => {
                 const Icon = ICONS[item.icon];
@@ -946,19 +975,20 @@ export default function ProjectDetailPage() {
                       <span className="mx-2 my-1 hidden h-px bg-slate-100 lg:block" />
                     )}
                     <button
+                      title={item.label}
                       onClick={() => {
                         setResultsFocus(null);
                         setRequirementFocus(null);
                         selectNav(item.key);
                       }}
-                      className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-all duration-200 lg:w-full ${
+                      className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-all duration-200 lg:w-full ${mini ? "lg:justify-center lg:px-0" : ""} ${
                         active
                           ? "bg-blue-50 font-semibold text-blue-700"
                           : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
                       }`}
                     >
-                      <Icon className="h-4 w-4" />
-                      {item.label}
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className={`whitespace-nowrap ${mini ? "lg:hidden" : ""}`}>{item.label}</span>
                     </button>
                   </div>
                 );
@@ -968,6 +998,8 @@ export default function ProjectDetailPage() {
         </aside>
 
         <main ref={contentRef} className="min-w-0 flex-1">
+          {/* 코드 검토 탭에서는 숫자 카드를 숨겨 편집기 높이를 확보한다 */}
+          {activeNav !== "review" && (
           <div className="grid gap-4 sm:grid-cols-3">
             <StatCard
               label="요구사항 수"
@@ -991,8 +1023,9 @@ export default function ProjectDetailPage() {
               delay={160}
             />
           </div>
+          )}
 
-          <div key={activeNav} className="min-h-[60vh] animate-fade-in">
+          <div key={activeNav} className={`min-h-[60vh] animate-fade-in ${reviewFull && activeNav === "review" ? "relative z-[60]" : ""}`}>
             {activeNav === "dashboard" && (
               <ProjectDashboard
                 project={proj}
@@ -1096,6 +1129,26 @@ export default function ProjectDetailPage() {
                   />
                 )}
               </div>
+            )}
+
+            {activeNav === "review" && (
+              hasRequirements && requirements ? (
+                <CodeReview
+                  projectId={proj.id}
+                  projectName={proj.name}
+                  requirements={requirements.requirements}
+                  onNeedVerify={() => selectNav("results")}
+                  onFullChange={setReviewFull}
+                />
+              ) : (
+                <EmptyState
+                  icon={FileCode2}
+                  title="아직 볼 판정이 없어요"
+                  description="요구사항 분석과 검증을 먼저 실행하면 판정을 코드 위에서 볼 수 있어요."
+                  actionLabel="요구사항 분석 탭으로 이동"
+                  onAction={() => selectNav("requirements")}
+                />
+              )
             )}
 
             {activeNav === "tests" && (

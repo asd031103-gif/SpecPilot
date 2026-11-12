@@ -344,7 +344,7 @@ const STEPS = [
 function HowItWorks() {
   return (
     <section id="how" className="bg-white py-28 sm:py-40">
-      <div className="mx-auto max-w-6xl px-6">
+      <div className="mx-auto max-w-[1320px] px-6">
         <Reveal className="max-w-2xl">
           <p className="font-display text-xs font-semibold tracking-[0.3em] text-blue-600">
             HOW IT WORKS
@@ -433,7 +433,7 @@ function LandingPage() {
 
   return (
     <div className="min-h-screen bg-white">
-      <Header overlay />
+      <Header overlay wide />
 
       <main>
         <Hero onStart={start} onSignup={() => navigate("/signup")} loggedIn={loggedIn} />

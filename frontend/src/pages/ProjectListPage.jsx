@@ -76,9 +76,10 @@ export default function ProjectListPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
-      <Header overlay />
+      <Header overlay wide />
 
       <PageHero
+        wide
         eyebrow="PROJECTS"
         title="프로젝트 관리"
         description="내 프로젝트를 관리하고 요구사항과 코드를 분석하세요."
@@ -89,7 +90,7 @@ export default function ProjectListPage() {
         }
       />
 
-      <main className="relative mx-auto -mt-16 w-full max-w-6xl flex-1 px-6 pb-20">
+      <main className="relative mx-auto -mt-16 w-full max-w-[1320px] flex-1 px-6 pb-20">
         <div className="grid gap-4 sm:grid-cols-3">
           <StatCard
             label="전체 프로젝트"
