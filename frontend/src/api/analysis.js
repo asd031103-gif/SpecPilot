@@ -112,7 +112,7 @@ export function getSource(id, { file, start, end }) {
 }
 
 /* ---------- 코드 버전 · 고른 요구사항만 다시 판정 · AI 수정 코드 추천 ----------
- * 코드를 다시 올리거나 코드 검토 탭에서 저장하면 둘 다 "새 코드 버전"이 생긴다 (이전 버전은 기록으로 남는다).
+ * 코드를 다시 올리거나 코드 수정 탭에서 저장하면 둘 다 "새 코드 버전"이 생긴다 (이전 버전은 기록으로 남는다).
  * 버전 응답(CodeChanges): 직전 버전과 비교한 결과
  *   { version: 2, source: "upload" | "editor", created_at: ISO,
  *     files: [{ file, status: "modified" | "added" | "deleted", added, removed }],
@@ -125,7 +125,7 @@ export function uploadCodeVersion(id, codeZipFile) {
   return request(`/projects/${id}/code`, { method: "POST", body: form });
 }
 
-// files: [{ file, content }] — 코드 검토 탭에서 고친 파일 전체 내용
+// files: [{ file, content }] — 코드 수정 탭에서 고친 파일 전체 내용
 export function saveCodeFiles(id, files) {
   return request(`/projects/${id}/code/files`, {
     method: "PUT",
@@ -188,4 +188,43 @@ export async function downloadCode(id, { changedOnly = false } = {}) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+/* ---------- 기획서 수정본 · 바뀐 부분만 다시 추출 ----------
+ * 버전 응답(SpecVersion):
+ *   { version, filename, status: "pending" | "applied", mode: "incremental" | "full", mode_reason,
+ *     counts: { unchanged, modified, added, deleted },
+ *     units: [{ status: "modified" | "added" | "deleted", old: {kind, number} | null, new: {kind, number} | null, title, requirements: [id] }],
+ *     affected: [id], unchanged_count, extract_units, estimate_usd,     // 미리보기
+ *     added, changed, kept, removed: [id],                              // 추출이 끝난 뒤
+ *     created_at, applied_at }
+ */
+// 수정본을 올린다. AI 없이 비교만 해서 미리보기(pending)를 돌려준다. 달라진 게 없으면 에러
+export function uploadSpecVersion(id, specFile) {
+  const form = new FormData();
+  form.append("spec", specFile);
+  return request(`/projects/${id}/spec`, { method: "POST", body: form });
+}
+
+// 올려 두고 아직 추출하지 않은 수정본 (없으면 null)
+export function getPendingSpec(id) {
+  return request(`/projects/${id}/spec/pending`);
+}
+
+export function discardPendingSpec(id) {
+  return request(`/projects/${id}/spec/pending`, { method: "DELETE" });
+}
+
+// 바뀐 부분만 추출 (백그라운드). 진행은 getProject 의 progress (stage: "spec")
+export function applySpecVersion(id, { batch = false } = {}) {
+  return request(`/projects/${id}/spec/apply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ batch }),
+  });
+}
+
+// { current, versions: [SpecVersion(applied), ...최신부터], pending }
+export function getSpecVersions(id) {
+  return request(`/projects/${id}/spec/versions`);
 }

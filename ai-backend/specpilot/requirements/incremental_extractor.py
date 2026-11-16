@@ -11,11 +11,13 @@ DB/JSON에서 불러와 전달하고, 반환 결과를 저장하는 것은 별�
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from specpilot.documents.document_diff import DocumentDiff, DocumentUnit, compare_document_files
+from specpilot.llm import batching
 from specpilot.requirements.extractor import extract_requirements
 from specpilot.schemas import Requirement
 
@@ -127,6 +129,24 @@ def _anchor_new(req: Requirement, new: DocumentUnit, source_document: str) -> Re
     return anchored
 
 
+def group_previous_requirements(diff: DocumentDiff, previous_requirements: list[Requirement]) -> dict[tuple[str, int], list[Requirement]]:
+    """이전 요구사항을 이전 문서의 슬라이드/페이지별로 묶는다 (LLM 없음). 미리보기(바뀐 슬라이드의 요구사항 수)에도 쓴다.
+
+    출처를 한 단위로 특정할 수 없거나 ID 가 겹치면 ValueError (자동 추측하지 않는다).
+    """
+    old_units = {_key(c.old): c.old for c in diff.changes if c.old is not None}
+    if not previous_requirements and any(c.status == "unchanged" for c in diff.changes):
+        raise ValueError("재사용할 이전 요구사항이 없습니다. 최초 전체 추출 결과를 전달해야 합니다.")
+    previous_by_unit: dict[tuple[str, int], list[Requirement]] = {key: [] for key in old_units}
+    ids: set[str] = set()
+    for req in previous_requirements:
+        if req.id in ids:
+            raise ValueError(f"기존 요구사항 ID가 중복됩니다: {req.id}")
+        ids.add(req.id)
+        previous_by_unit[_previous_unit(req, old_units)].append(req)
+    return previous_by_unit
+
+
 def incremental_extract_requirements(
     old_file: str | Path,
     new_file: str | Path,
@@ -143,17 +163,17 @@ def incremental_extract_requirements(
     """
     diff = compare_document_files(old_file, new_file, similarity_threshold=similarity_threshold)
     source_document = Path(new_file).name
-    old_units = {_key(c.old): c.old for c in diff.changes if c.old is not None}
-    if not previous_requirements and any(c.status == "unchanged" for c in diff.changes):
-        raise ValueError("재사용할 이전 요구사항이 없습니다. 최초 전체 추출 결과를 전달해야 합니다.")
+    previous_by_unit = group_previous_requirements(diff, previous_requirements)
 
-    previous_by_unit: dict[tuple[str, int], list[Requirement]] = {key: [] for key in old_units}
-    ids: set[str] = set()
-    for req in previous_requirements:
-        if req.id in ids:
-            raise ValueError(f"기존 요구사항 ID가 중복됩니다: {req.id}")
-        ids.add(req.id)
-        previous_by_unit[_previous_unit(req, old_units)].append(req)
+    # 바뀐 단위들을 동시에 추출한다. 반값 분석(batching)일 때 한 배치에 모이게 하려면 동시에 출발해야 한다.
+    targets = [c.new for c in diff.changes if c.status in ("added", "modified") and c.new is not None]
+    extracted: dict[tuple[str, int], tuple[list[Requirement], list]] = {}
+    if targets:
+        def run(unit: DocumentUnit):
+            return extract_requirements(unit.text, parallel=parallel, source_document=source_document)
+        with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            futures = {_key(u): batching.submit_with_context(pool, run, u) for u in targets}
+            extracted = {key: fut.result() for key, fut in futures.items()}
 
     merged: list[Requirement] = []
     usages: list[UsageRecord] = []
@@ -180,11 +200,7 @@ def incremental_extract_requirements(
             retired = [req.id for req in previous_by_unit[_key(change.old)]]
             replaced_ids.extend(retired)
             removed_ids.extend(retired)
-        new_reqs, new_usages = extract_requirements(
-            change.new.text,
-            parallel=parallel,
-            source_document=source_document,
-        )
+        new_reqs, new_usages = extracted[_key(change.new)]
         for req in new_reqs:
             anchored = _anchor_new(req, change.new, source_document)
             merged.append(anchored)

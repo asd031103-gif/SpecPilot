@@ -1,5 +1,15 @@
 # 변경 기록
 
+## 2026-11-16 — 기획서 수정본: 바뀐 슬라이드만 다시 추출 (API·DB, 화면은 다음 단계)
+
+- 팀원(김승철) 커밋 `incremental_extraction` 의 변경 감지(`documents/document_diff.py`)·부분 추출(`requirements/incremental_extractor.py`)을 가져왔다.
+  바뀐 단위들을 동시에 추출하도록 바꿨다 (반값이면 한 배치로 모인다). 테스트는 pytest 로 돌게 고치고 수정본 pptx 는 테스트 안에서 만든다.
+- `pipeline/spec_update.py`: 미리보기(AI 없음)와 적용. 그대로인 요구사항과 다시 추출했지만 내용이 같은 요구사항은 체크리스트·판정·테스트를 그대로 쓰고,
+  새로 생기거나 바뀐 요구사항은 체크리스트만 새로 만들어 다시 판정 필요(reason `spec`, 바뀌기 전 판정 포함)로 표시한다. 판정은 사용자가 누른다.
+- DB `spec_versions`, API `POST /spec` · `GET/DELETE /spec/pending` · `POST /spec/apply` · `GET /spec/versions` (docs/api.md).
+  `/requirements` 응답에 `stale`(다시 판정 필요) 추가.
+- 실제 ThinkTree 요구사항 113개로 확인 (AI 호출 없이): 슬라이드 1개 수정 + 1개 추가 → 추출 2개 슬라이드, 108개 그대로.
+
 ## 2026-11-16 — 체크리스트를 AI 대신 프로그램으로 (팀 결정)
 
 - **체크리스트 단계가 AI 호출 없이 돈다** (`requirements/rule_checklist.py`, 기본 `SPECPILOT_CHECKLIST_MODE=rule`).

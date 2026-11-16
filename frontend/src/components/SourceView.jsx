@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { getSource } from "../api/analysis";
 
-// 코드 지도 노드의 원문 (줄번호 포함). 코드 분석 탭과 검증 결과 탭이 같이 쓴다.
+// 코드 지도 노드의 원문 (줄번호 포함). 코드 지도 탭과 검증 결과 탭이 같이 쓴다.
 export default function SourceView({ projectId, node }) {
   const [source, setSource] = useState(null);
   const [error, setError] = useState("");

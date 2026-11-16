@@ -163,7 +163,7 @@ export default function CodeSelection({ projectId, selection, onOpenScreen, area
               onClick={() => onOpenScreen(main.id)}
               className="flex items-center gap-1 text-xs font-semibold text-blue-600 transition-colors hover:text-blue-500"
             >
-              코드 분석 탭에서 이 화면 보기 <ArrowRight className="h-3.5 w-3.5" />
+              코드 지도에서 이 화면 보기 <ArrowRight className="h-3.5 w-3.5" />
             </button>
           )}
         </div>

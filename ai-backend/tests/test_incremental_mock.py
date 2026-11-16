@@ -1,29 +1,25 @@
 # 김승철: 증분 요구사항 추출 모의 테스트 (Claude API 호출 없음)
-"""실제 PPTX 두 파일로 변경 감지·부분 추출·기존 결과 재사용을 테스트한다.
+"""실제 PPTX 로 변경 감지·부분 추출·기존 결과 재사용을 테스트한다.
 
-실행 위치: ai-backend
-    python tests/test_incremental_mock.py
-
-이 스크립트는 기존 요구사항을 슬라이드당 1개씩 가상으로 만들고,
-LLM 추출 함수를 모의 함수로 교체한다. 실제 추출 품질 검증은 아니다.
+수정본은 원본(data/thinktree/spec_v0_2.pptx)을 테스트 안에서 고쳐 만든다: 4번 슬라이드 문구 수정, 7번 뒤에 새 슬라이드,
+원래 10번 슬라이드 삭제. 기존 요구사항은 슬라이드당 1개씩 가상으로 만들고 LLM 추출 함수는 모의 함수로 바꾼다.
+실제 추출 품질 검증은 아니다. 원본 PPTX 가 없으면 건너뛴다.
 """
 from __future__ import annotations
 
+import copy
 import re
-import sys
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pytest
 
-from specpilot.documents.document_diff import split_document_units
+from specpilot.documents.document_diff import compare_document_texts, split_document_units
 from specpilot.documents.parsers import read_document
 from specpilot.requirements.incremental_extractor import incremental_extract_requirements
 from specpilot.schemas import Requirement
 
-
-OLD_PATH = Path("data/thinktree/spec_v0_2.pptx")
-NEW_PATH = Path("data/thinktree/spec_v0_2_modified.pptx")
+OLD_PATH = Path(__file__).resolve().parents[1] / "data/thinktree/spec_v0_2.pptx"
 
 
 def make_requirement(rid: str, slide_number: int, text: str, filename: str) -> Requirement:
@@ -39,89 +35,89 @@ def make_requirement(rid: str, slide_number: int, text: str, filename: str) -> R
     )
 
 
-def main() -> int:
-    if not OLD_PATH.is_file() or not NEW_PATH.is_file():
-        print("오류: data/thinktree/에 원본과 수정본 PPTX를 모두 넣어주세요.")
-        return 1
+def _modified_pptx(tmp_path: Path) -> Path:
+    """4번 슬라이드 문구 수정, 7번 뒤에 새 슬라이드 삽입, 원래 10번 슬라이드 삭제."""
+    from pptx import Presentation
+    from pptx.util import Inches
 
-    old_units = split_document_units(read_document(OLD_PATH))
+    prs = Presentation(OLD_PATH)
+    ids = prs.slides._sldIdLst
+    s4 = prs.slides[3]
+    box = next(sh for sh in s4.shapes if sh.has_text_frame and sh.text_frame.text.strip())
+    box.text_frame.paragraphs[-1].add_run().text = " 수정된 문구"
+    # 새 슬라이드를 먼저 만든다 (지운 뒤에 만들면 파일 이름이 겹쳐 다른 슬라이드를 덮어쓴다)
+    new = prs.slides.add_slide(prs.slide_layouts[0])
+    new.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(1)).text_frame.text = "새 화면 NEW-001 설명 문구"
+    old10 = list(ids)[9]
+    prs.part.drop_rel(old10.rId)                                   # 원래 10번 삭제 (연결까지 끊는다)
+    ids.remove(old10)
+    new_id = list(ids)[-1]
+    ids.remove(new_id)
+    ids.insert(7, new_id)                                          # 7번 뒤 (새 8번)
+    path = tmp_path / "spec_v0_2_modified.pptx"
+    prs.save(path)
+    return path
+
+
+def test_document_diff_pages_and_shift():
+    old = "--- page 1 ---\nA 화면 설명\n--- page 2 ---\nB 화면 설명\n--- page 3 ---\nC 화면 설명"
+    new = "--- page 1 ---\nA 화면 설명\n--- page 2 ---\n새 화면 Z 전혀 다른 내용입니다\n--- page 3 ---\nB 화면 설명 수정\n--- page 4 ---\nC 화면 설명"
+    diff = compare_document_texts(old, new)
+    assert diff.counts() == {"unchanged": 2, "modified": 1, "added": 1, "deleted": 0}
+    moved = next(c for c in diff.changes if c.old and c.old.number == 3)
+    assert moved.status == "unchanged" and moved.new.number == 4      # 번호가 밀려도 같은 슬라이드
+
+
+@pytest.fixture
+def pptx_pair(tmp_path):
+    if not OLD_PATH.is_file():
+        pytest.skip(f"{OLD_PATH} 가 없어 건너뜀 (ThinkTree 기획서를 data/thinktree/ 에 넣으면 실행)")
+    return OLD_PATH, _modified_pptx(tmp_path)
+
+
+def test_incremental_extracts_only_changed_slides(pptx_pair):
+    old_path, new_path = pptx_pair
+    old_units = split_document_units(read_document(old_path))
     assert all(u.kind == "slide" for u in old_units), "PPTX 슬라이드 파싱에 실패했습니다."
-    previous = [
-        make_requirement(f"MOCK-OLD-{u.number:02d}", u.number, u.content, OLD_PATH.name)
-        for u in old_units
-    ]
-    original_snapshot = [r.model_dump(mode="json") for r in previous]
-
+    previous = [make_requirement(f"MOCK-OLD-{u.number:02d}", u.number, u.content, old_path.name) for u in old_units]
+    snapshot = copy.deepcopy([r.model_dump(mode="json") for r in previous])
     calls: list[int] = []
 
     def fake_extract(spec_text: str, *, parallel: int, source_document: str):
-        match = re.match(r"--- slide (\d+) ---", spec_text)
-        assert match, "LLM에 전달된 입력에 슬라이드 출처가 없습니다."
-        slide_number = int(match.group(1))
-        calls.append(slide_number)
-        return ([make_requirement(
-            f"MOCK-NEW-{slide_number:02d}", slide_number, spec_text, source_document
-        )], [])
+        slide = int(re.match(r"--- slide (\d+) ---", spec_text).group(1))
+        calls.append(slide)
+        return [make_requirement(f"MOCK-NEW-{slide:02d}", slide, spec_text, source_document)], []
 
-    # 핵심: LLM 호출 함수를 교체하여 실제 API 요청을 100% 차단한다.
-    with patch("specpilot.requirements.incremental_extractor.extract_requirements", side_effect=fake_extract) as mock_llm:
-        result = incremental_extract_requirements(
-            OLD_PATH, NEW_PATH, previous_requirements=previous, parallel=1
-        )
-        assert mock_llm.call_count == 2, f"부분 재추출 호출 횟수가 다릅니다: {mock_llm.call_count}"
+    with patch("specpilot.requirements.incremental_extractor.extract_requirements", side_effect=fake_extract):
+        result = incremental_extract_requirements(old_path, new_path, previous_requirements=previous, parallel=1)
 
-    assert result.diff.counts() == {
-        "unchanged": 13, "modified": 1, "added": 1, "deleted": 1
-    }, result.diff.counts()
-    assert calls == [4, 8], f"변경된 슬라이드 외에 추출을 시도했습니다: {calls}"
-    assert len(result.reused_ids) == 13, result.reused_ids
-    assert len(result.extracted_ids) == 2, result.extracted_ids
-    assert result.replaced_ids == ["MOCK-OLD-04"], result.replaced_ids
-    assert result.deleted_ids == ["MOCK-OLD-10"], result.deleted_ids
+    n = len(old_units)
+    assert result.diff.counts() == {"unchanged": n - 2, "modified": 1, "added": 1, "deleted": 1}, result.diff.counts()
+    assert sorted(calls) == [4, 8], f"변경된 슬라이드 외에 추출을 시도했습니다: {calls}"   # 동시에 추출하므로 순서는 보지 않는다
+    assert len(result.reused_ids) == n - 2
+    assert result.replaced_ids == ["MOCK-OLD-04"] and result.deleted_ids == ["MOCK-OLD-10"]
     assert set(result.removed_ids) == {"MOCK-OLD-04", "MOCK-OLD-10"}
-    assert len(result.requirements) == 15, len(result.requirements)
-    assert len({r.id for r in result.requirements}) == len(result.requirements)
-    assert "MOCK-OLD-10" not in {r.id for r in result.requirements}
-    assert "MOCK-OLD-04" not in {r.id for r in result.requirements}
-    assert "MOCK-OLD-08" in {r.id for r in result.requirements}
+    ids = [r.id for r in result.requirements]
+    assert len(ids) == n and len(set(ids)) == n
     moved = next(r for r in result.requirements if r.id == "MOCK-OLD-08")
-    assert moved.source_location == "slide 9", moved.source_location
-    assert [r.model_dump(mode="json") for r in previous] == original_snapshot, "입력 요구사항이 수정됐습니다."
-
-    # 동일 문서 비교: 모든 이전 요구사항을 재사용하고 LLM을 호출하지 않아야 한다.
-    with patch("specpilot.requirements.incremental_extractor.extract_requirements", side_effect=AssertionError("변경 없는 문서를 추출했습니다")) as mock_llm:
-        same = incremental_extract_requirements(OLD_PATH, OLD_PATH, previous_requirements=previous)
-        assert mock_llm.call_count == 0
-    assert len(same.reused_ids) == len(previous)
-    assert not same.extracted_ids and not same.removed_ids
-
-    # 불명확한 출처는 재사용하지 않고 오류 처리해야 한다.
-    ambiguous = [req.model_copy(deep=True) for req in previous]
-    ambiguous[0].source_location = "위치 확인 필요"
-    with patch("specpilot.requirements.incremental_extractor.extract_requirements", side_effect=AssertionError("위치 검증 전에 LLM을 호출했습니다")):
-        try:
-            incremental_extract_requirements(OLD_PATH, NEW_PATH, previous_requirements=ambiguous)
-        except ValueError as exc:
-            assert "출처" in str(exc) or "위치" in str(exc)
-        else:
-            raise AssertionError("출처가 불분명한 요구사항을 허용했습니다")
-
-    print("[통과] 변경 감지: 변경 없음 13 / 수정 1 / 추가 1 / 삭제 1")
-    print(f"[통과] 모의 LLM 호출: {calls}번 슬라이드만 {len(calls)}회")
-    print(f"[통과] 요구사항 재사용: {len(result.reused_ids)}개")
-    print(f"[통과] 요구사항 재추출: {len(result.extracted_ids)}개")
-    print(f"[통과] 수정/삭제된 기존 요구사항 무효화: {len(result.removed_ids)}개")
-    print("[통과] 슬라이드 번호 이동: 기존 slide 8 -> 새 slide 9")
-    print("[통과] 기존 요구사항 불변, 병합 ID 중복 없음")
-    print("[통과] 변경 없는 문서의 LLM 호출 0회")
-    print("[통과] 출처 불명확 시 안전하게 중단")
-    print("모든 모의 테스트 통과. 실제 API 호출: 0회")
-    return 0
+    assert moved.source_location == "slide 9"                          # 새 슬라이드가 끼어 번호가 밀림
+    assert [r.model_dump(mode="json") for r in previous] == snapshot, "입력 요구사항이 수정됐습니다."
 
 
-if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except AssertionError as exc:
-        print(f"[실패] {exc}")
-        sys.exit(1)
+def test_same_document_calls_no_llm(pptx_pair):
+    old_path, _ = pptx_pair
+    previous = [make_requirement(f"MOCK-OLD-{u.number:02d}", u.number, u.content, old_path.name)
+                for u in split_document_units(read_document(old_path))]
+    with patch("specpilot.requirements.incremental_extractor.extract_requirements", side_effect=AssertionError("추출 호출")):
+        same = incremental_extract_requirements(old_path, old_path, previous_requirements=previous)
+    assert len(same.reused_ids) == len(previous) and not same.extracted_ids and not same.removed_ids
+
+
+def test_unclear_location_stops_before_llm(pptx_pair):
+    old_path, new_path = pptx_pair
+    previous = [make_requirement(f"MOCK-OLD-{u.number:02d}", u.number, u.content, old_path.name)
+                for u in split_document_units(read_document(old_path))]
+    previous[0].source_location = "위치 확인 필요"
+    with patch("specpilot.requirements.incremental_extractor.extract_requirements", side_effect=AssertionError("추출 호출")):
+        with pytest.raises(ValueError, match="출처|위치"):
+            incremental_extract_requirements(old_path, new_path, previous_requirements=previous)

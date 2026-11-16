@@ -1,4 +1,4 @@
-/* 코드 검토 탭: Monaco 근거 줄 점과 어두운 패널 스크롤바 */
+/* 코드 수정 탭: Monaco 근거 줄 점과 어두운 패널 스크롤바 */
 .sp-glyph { border-radius: 9999px; width: 9px !important; height: 9px !important; margin: 5px 0 0 6px; cursor: pointer; }
 .sp-g-done { background: #10b981; }
 .sp-g-partial { background: #f59e0b; }

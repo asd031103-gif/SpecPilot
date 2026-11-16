@@ -34,7 +34,11 @@ import CodeMapView from "../components/CodeMapView";
 import CodeReview from "../components/code-review/CodeReview";
 import { batchStatusText } from "../utils/halfPrice";
 import RunChoice from "../components/RunChoice";
+import { SpecStaleBanner, SpecUpdatePanel } from "../components/SpecUpdate";
+import { SPEC_CHANGE_LABEL, specChangeOf, useSpecVersions } from "../hooks/useSpecVersions";
 import CodeSelection, { AreaTag } from "../components/CodeSelection";
+import VerdictHelp from "../components/VerdictLegend";
+import { VERDICT_TODO } from "../data/verdictGuide";
 import { FilterChip, SearchInput } from "../components/RequirementFilters";
 import {
   EXTRACTION_VIEW,
@@ -51,7 +55,7 @@ import {
   VERIFICATION_STATUS_TONE,
   SIDE_NAV,
 } from "../data/mockData";
-import { updateProject, deleteProject, getEvidence, downloadTestSpec, getEstimates, verifyManyHalfPrice } from "../api/analysis";
+import { updateProject, deleteProject, getEvidence, downloadTestSpec, getEstimates, verifyManyHalfPrice, applySpecVersion } from "../api/analysis";
 import { useAnalysisProject } from "../hooks/useAnalysisProject";
 import { specScreenOf, verdictReasonText } from "../utils/requirementArea";
 
@@ -67,6 +71,7 @@ const ICONS = {
 
 // 서버(api/main.py NOT_VERIFIED)가 판정을 안 돌린 요구사항에 붙이는 상태
 const NOT_VERIFIED = "미판정";
+const NO_REQUIREMENTS = [];   // 아직 요구사항이 없을 때 코드 수정에 넘기는 빈 목록 (매번 새 배열이면 다시 계산한다)
 
 function EmptyState({ icon: Icon, title, description, actionLabel, onAction }) {
   return (
@@ -152,7 +157,8 @@ function FlowCard({ label, text }) {
 }
 
 // 요구사항 분석 탭의 상세: 판정이 아니라 "기획서에서 무엇을 뽑았고, 판정 때 무엇을 확인할지" 를 보여 준다
-function ExtractedDetail({ req, onOpenResults, onOpenCode }) {
+// specChange: 마지막 기획서 수정본에서 { kind: "added" | "changed", version, previous } (없으면 null)
+function ExtractedDetail({ req, specChange, onOpenResults, onOpenJudge }) {
   const needsReview = isNeedsReview(req);
   const questions = req.uncertainty?.clarification_questions ?? [];
   const translated = req.translated_text && req.translated_text !== req.original_text;
@@ -169,6 +175,12 @@ function ExtractedDetail({ req, onOpenResults, onOpenCode }) {
           <h3 className="mt-1 text-xl font-bold text-slate-900">{req.feature}</h3>
         </div>
         <span className="flex shrink-0 items-center gap-1.5">
+          {specChange && (
+            <span className="rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/20"
+              title={`기획서 v${specChange.version}에서 ${SPEC_CHANGE_LABEL[specChange.kind]}`}>
+              v{specChange.version} {SPEC_CHANGE_LABEL[specChange.kind]}
+            </span>
+          )}
           {needsReview && (
             <span className="rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/15">
               {NEEDS_REVIEW}
@@ -233,14 +245,21 @@ function ExtractedDetail({ req, onOpenResults, onOpenCode }) {
         {translated && <p className="mt-2 whitespace-pre-line text-slate-500">번역: {req.translated_text}</p>}
       </details>
 
+      {specChange?.stale && (
+        <p className="rounded-xl bg-amber-50 px-4 py-2.5 text-xs text-amber-800 ring-1 ring-inset ring-amber-600/15">
+          기획서 v{specChange.version}에서 {specChange.kind === "added" ? "새로 생긴" : "내용이 바뀐"} 요구사항이라 다시 판정이 필요해요.
+          {specChange.previous && <> 바뀌기 전 판정: <b>{specChange.previous}</b></>}
+        </p>
+      )}
+
       <div className="text-right text-xs">
         {judged ? (
           <button onClick={() => onOpenResults({ reqId: req.id })} className="font-medium text-blue-600 hover:underline">
             판정 결과 보기 ({req.status}) →
           </button>
         ) : (
-          <button onClick={onOpenCode} className="text-slate-400 hover:text-blue-600">
-            아직 판정 전 · 코드 분석 탭에서 판정하기 →
+          <button onClick={onOpenJudge} className="text-slate-400 hover:text-blue-600">
+            아직 판정 전 · 검증 결과 탭에서 판정하기 →
           </button>
         )}
       </div>
@@ -324,16 +343,24 @@ function ReviewPanel({ requirements, filters }) {
   );
 }
 
-function RequirementsOverview({ requirementsData, focusReqId, onOpenResults, onOpenCode }) {
+function RequirementsOverview({ requirementsData, specLatest, focusReqId, onOpenResults, onOpenJudge }) {
   const filters = useRequirementFilters(requirementsData.requirements, EXTRACTION_VIEW);
+  const changeKind = specChangeOf(specLatest);
+  const staleById = Object.fromEntries((requirementsData.stale ?? []).filter((x) => x.reason === "spec").map((x) => [x.id, x]));
+  const specChangeFor = (req) => changeKind[req.id] && {
+    kind: changeKind[req.id], version: specLatest.version,
+    stale: Boolean(staleById[req.id]), previous: staleById[req.id]?.previous_status ?? "",
+  };
   return (
     <div className="space-y-4">
       <ReviewPanel requirements={requirementsData.requirements} filters={filters} />
       <RequirementMasterDetail
         filters={filters}
         initialId={focusReqId}
-        rowBadge={(req) => TYPE_LABEL[req.requirement_type]}
-        renderDetail={(req) => <ExtractedDetail req={req} onOpenResults={onOpenResults} onOpenCode={onOpenCode} />}
+        rowBadge={(req) => changeKind[req.id]
+          ? <b className="font-semibold text-amber-600">{SPEC_CHANGE_LABEL[changeKind[req.id]]}</b>
+          : TYPE_LABEL[req.requirement_type]}
+        renderDetail={(req) => <ExtractedDetail req={req} specChange={specChangeFor(req)} onOpenResults={onOpenResults} onOpenJudge={onOpenJudge} />}
       />
     </div>
   );
@@ -408,8 +435,18 @@ function RequirementDetail({ req, area, projectId, evidenceCache, onOpenScreen, 
           </p>
           <h3 className="mt-1 text-xl font-bold text-slate-900">{req.feature}</h3>
         </div>
-        <ResultTone tone={VERIFICATION_STATUS_TONE[req.status] ?? "idle"}>{req.status}</ResultTone>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <ResultTone tone={VERIFICATION_STATUS_TONE[req.status] ?? "idle"}>{req.status}</ResultTone>
+          <VerdictHelp />
+        </div>
       </div>
+
+      {VERDICT_TODO[req.status] && (
+        <p className="rounded-xl bg-blue-50 px-4 py-3 text-sm leading-relaxed text-slate-700 ring-1 ring-inset ring-blue-100">
+          <span className="mr-1.5 font-semibold text-blue-700">할 일</span>
+          {VERDICT_TODO[req.status]}
+        </p>
+      )}
 
       <blockquote className="rounded-xl border-l-4 border-slate-300 bg-slate-50 px-4 py-3 text-sm leading-relaxed text-slate-600">
         <span className="mr-2 text-xs font-semibold text-slate-400">기획서</span>
@@ -851,6 +888,7 @@ export default function ProjectDetailPage() {
   // 실행 버튼마다 예상 비용 (정가). 분석이 끝날 때마다 새로 읽는다
   const [estimates, setEstimates] = useState(null);
   const projectStatus = project?.status;
+  const specVersions = useSpecVersions(id, projectStatus);
   useEffect(() => {
     if (!id || projectStatus === "running") return;
     let off = false;
@@ -861,9 +899,9 @@ export default function ProjectDetailPage() {
   const [menuMin, setMenuMin] = useState(() => {
     try { return localStorage.getItem("sp-menu-min") === "1"; } catch { return false; }
   });
-  // 코드 검토 탭은 편집기 폭이 필요해서 들어갈 때마다 메뉴를 접은 채로 시작한다 (기억한 설정과 별개)
+  // 코드 수정 탭은 편집기 폭이 필요해서 들어갈 때마다 메뉴를 접은 채로 시작한다 (기억한 설정과 별개)
   const [reviewMenuMin, setReviewMenuMin] = useState(true);
-  const [reviewFull, setReviewFull] = useState(false); // 코드 검토 전체 화면이면 고정 헤더 위로 올린다
+  const [reviewFull, setReviewFull] = useState(false); // 코드 수정 전체 화면이면 고정 헤더 위로 올린다
   const mini = activeNav === "review" ? reviewMenuMin : menuMin;
   const toggleMenu = () => {
     if (activeNav === "review") return setReviewMenuMin((v) => !v);
@@ -886,11 +924,11 @@ export default function ProjectDetailPage() {
     const el = contentRef.current;
     if (!el) return;
     const top = el.getBoundingClientRect().top + window.scrollY - 96; // 고정 헤더 높이만큼 여유
-    // 코드 검토는 편집기가 화면을 꽉 채우도록 항상 맞춰 내린다
+    // 코드 수정는 편집기가 화면을 꽉 채우도록 항상 맞춰 내린다
     if (key === "review" || window.scrollY > top) window.scrollTo({ top, behavior: key === "review" ? "smooth" : "auto" });
   };
 
-  // 검증 결과 → 코드 분석 탭: 판정에 쓴 화면을 고른 채로 연다
+  // 검증 결과 → 코드 지도 탭: 판정에 쓴 화면을 고른 채로 연다
   const openScreen = (screenId) => {
     setFocusScreenId(screenId);
     selectNav("code");
@@ -943,6 +981,8 @@ export default function ProjectDetailPage() {
   const hasVerifications = counts.verifications > 0;
   const hasTests = counts.test_cases > 0;
   const needChecklist = counts.checklist > 0 ? "" : "요구사항 분석을 먼저 실행해 주세요.";
+  const judgedCount = (requirements?.requirements ?? []).filter((r) => r.status && r.status !== NOT_VERIFIED).length;
+  const unjudgedCount = (requirements?.requirements?.length ?? 0) - judgedCount;
   // 요구사항 분석 줄에 "화면 68 · 예외 23 …" 처럼 유형별 개수를 붙인다
   const typeCounts = countBy(requirements?.requirements ?? [], (r) => r.requirement_type);
   const typeSummary = Object.entries(typeCounts)
@@ -1011,7 +1051,7 @@ export default function ProjectDetailPage() {
         </aside>
 
         <main ref={contentRef} className="min-w-0 flex-1">
-          {/* 코드 검토 탭에서는 숫자 카드를 숨겨 편집기 높이를 확보한다 */}
+          {/* 코드 수정 탭에서는 숫자 카드를 숨겨 편집기 높이를 확보한다 */}
           {activeNav !== "review" && (
           <div className="grid gap-4 sm:grid-cols-3">
             <StatCard
@@ -1075,6 +1115,9 @@ export default function ProjectDetailPage() {
                           if (runInfo.stages?.[0] === "rejudge") {
                             await verifyManyHalfPrice(proj.id, runInfo.ids ?? []);
                             await reloadResults();
+                          } else if (runInfo.stages?.[0] === "spec") {
+                            await applySpecVersion(proj.id, { batch: true });   // 실패한 수정본은 그대로 남아 있다
+                            await reloadResults();
                           } else {
                             await runStages(runInfo.stages, { batch: true });
                           }
@@ -1109,6 +1152,20 @@ export default function ProjectDetailPage() {
                       : ""
                   }
                 />
+                <SpecUpdatePanel projectId={proj.id} specVersions={specVersions} running={running} onStarted={reloadResults} />
+                {hasVerifications && (
+                  <SpecStaleBanner
+                    stale={(requirements?.stale ?? []).filter((x) => x.reason === "spec")}
+                    latest={specVersions.latest}
+                    running={running}
+                    rejudgeCost={estimates?.rejudge ?? null}
+                    onOpenReview={() => selectNav("review")}
+                    onJudgeHalf={async (ids) => {
+                      try { await verifyManyHalfPrice(proj.id, ids); await reloadResults(); }
+                      catch (e) { window.alert(e.message); }
+                    }}
+                  />
+                )}
                 {!hasRequirements && ["extract", "checklist"].includes(runningStage) && (
                   <div className="mt-6">
                     <LoadingPanel text="기획서에서 요구사항을 뽑고 있어요" />
@@ -1119,9 +1176,10 @@ export default function ProjectDetailPage() {
                     <RequirementsOverview
                       key={requirementFocus ?? ""}
                       requirementsData={requirements}
+                      specLatest={specVersions.latest}
                       focusReqId={requirementFocus}
                       onOpenResults={openResults}
-                      onOpenCode={() => selectNav("code")}
+                      onOpenJudge={() => selectNav("results")}
                     />
                   </div>
                 )}
@@ -1130,10 +1188,27 @@ export default function ProjectDetailPage() {
 
             {activeNav === "code" && (
               <div>
+                {/* 판정은 결과가 나오는 검증 결과 탭에서 한다. 여기는 AI 없이 보는 코드 구조 */}
+                <p className="mt-6 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl bg-white px-5 py-3.5 text-sm text-slate-500 ring-1 ring-slate-200">
+                  AI 없이 코드 구조를 보여 줘요. 판정할 때 AI가 이 지도에서 요구사항에 맞는 화면을 골라요.
+                  <button onClick={() => selectNav("results")} className="font-medium text-blue-600 hover:underline">
+                    판정은 검증 결과 탭에서 해요 →
+                  </button>
+                </p>
+                <CodeMapView projectId={proj.id} initialScreenId={focusScreenId} />
+              </div>
+            )}
+
+            {activeNav === "results" && (
+              <div>
                 <StageAction
-                  title="코드 분석 · 구현 여부 판정"
-                  description="요구사항마다 관련 화면과 코드를 골라 구현 여부를 판정해요. 결과는 검증 결과 탭에 나와요. 아래 코드 지도는 AI 없이 바로 보여요."
-                  actionLabel={hasVerifications ? "다시 판정" : "코드 분석 시작"}
+                  title="구현 여부 판정"
+                  description={
+                    hasVerifications
+                      ? `요구사항 ${judgedCount + unjudgedCount}개 중 ${judgedCount}개 판정함 · 요구사항마다 관련 화면과 코드를 골라 판정해요.`
+                      : "요구사항마다 관련 화면과 코드를 골라 구현 여부를 판정해요. 결과는 바로 아래에 채워져요."
+                  }
+                  actionLabel={hasVerifications ? "다시 판정" : "판정 시작"}
                   onRun={() => runStages(["verify"])}
                   onRunHalf={() => runStages(["verify"], { batch: true })}
                   fullCost={estimates?.verify ?? null}
@@ -1141,17 +1216,7 @@ export default function ProjectDetailPage() {
                   progress={proj.progress}
                   blockedReason={needChecklist}
                 />
-                <CodeMapView projectId={proj.id} initialScreenId={focusScreenId} />
-              </div>
-            )}
-
-            {activeNav === "results" && (
-              <div className="mt-6">
-                {running && ["verify", "rejudge"].includes(runningStage) && batchStatusText(proj.progress) && (
-                  <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-700 ring-1 ring-amber-200">
-                    ⏳ {batchStatusText(proj.progress)}. 끝나면 여기 결과가 바뀌어요.
-                  </p>
-                )}
+                <div className="mt-6">
                 {hasVerifications && requirements ? (
                   <ComparisonResults
                     key={JSON.stringify(resultsFocus)}
@@ -1170,20 +1235,25 @@ export default function ProjectDetailPage() {
                   <EmptyState
                     icon={CheckCircle2}
                     title="아직 검증 결과가 없어요"
-                    description="코드 분석 탭에서 판정을 실행하면 결과가 여기에 나와요."
-                    actionLabel="코드 분석 탭으로 이동"
-                    onAction={() => selectNav("code")}
+                    description={needChecklist
+                      ? "요구사항 분석을 먼저 실행해야 판정할 수 있어요."
+                      : "위의 [판정 시작]을 누르면 결과가 여기에 채워져요."}
+                    actionLabel={needChecklist ? "요구사항 분석 탭으로 이동" : undefined}
+                    onAction={() => selectNav("requirements")}
                   />
                 )}
+                </div>
               </div>
             )}
 
             {activeNav === "review" && (
-              hasRequirements && requirements ? (
+              // 요구사항·판정 전에도 올린 코드는 볼 수 있다 (판정이 없으면 코드만 보인다)
+              !hasRequirements || requirements ? (
                 <CodeReview
                   projectId={proj.id}
                   projectName={proj.name}
-                  requirements={requirements.requirements}
+                  requirements={requirements?.requirements ?? NO_REQUIREMENTS}
+                  stale={requirements?.stale ?? NO_REQUIREMENTS}
                   onNeedVerify={() => selectNav("results")}
                   onFullChange={setReviewFull}
                   onReload={reloadResults}
@@ -1196,13 +1266,7 @@ export default function ProjectDetailPage() {
                   }}
                 />
               ) : (
-                <EmptyState
-                  icon={FileCode2}
-                  title="아직 볼 판정이 없어요"
-                  description="요구사항 분석과 검증을 먼저 실행하면 판정을 코드 위에서 볼 수 있어요."
-                  actionLabel="요구사항 분석 탭으로 이동"
-                  onAction={() => selectNav("requirements")}
-                />
+                <div className="mt-6"><LoadingPanel text="요구사항을 불러오는 중이에요" /></div>
               )
             )}
 

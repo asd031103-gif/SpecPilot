@@ -96,6 +96,8 @@
 }
 ```
 
+`stale`(위 예시에는 생략): 다시 판정 필요 목록. 형식은 아래 `CodeChanges.stale` 과 같다. 코드 버전이 없어도 기획서 수정본으로 생긴다.
+
 판정 값(status)은 5가지: `구현` `부분구현` `불일치` `미구현 후보` `확인필요`.
 색 제안: 구현=초록, 부분구현=주황, 불일치=빨강, 미구현 후보=빨강(연함), 확인필요=노랑 (기업 자료의 색과 동일).
 category 는 `API | LOGIC | DATA | ERROR`.
@@ -130,9 +132,9 @@ category 는 `API | LOGIC | DATA | ERROR`.
 
 ---
 
-## 코드 버전 · 고른 요구사항만 다시 판정 · AI 수정 코드 추천 (코드 검토 탭)
+## 코드 버전 · 고른 요구사항만 다시 판정 · AI 수정 코드 추천 (코드 수정 탭)
 
-처음 올린 코드가 v1 이다. 코드를 다시 올리거나 코드 검토 탭에서 저장하면 둘 다 새 버전이 생기고,
+처음 올린 코드가 v1 이다. 코드를 다시 올리거나 코드 수정 탭에서 저장하면 둘 다 새 버전이 생기고,
 코드는 `data/projects/<id>/versions/v<n>/` 에 통째로 남는다. 서버 경로(`code_path`)로 만든 프로젝트는 코드를 바꿀 수 없다 (400).
 분석이 실행 중이면 409.
 
@@ -144,8 +146,10 @@ category 는 `API | LOGIC | DATA | ERROR`.
   "affected": [ { "id": "REQ-001", "rejudged": false } ],
   "unchanged_count": 12,
   "new_code": ["src/.../MemberService.java"],
-  "stale": [ { "id": "REQ-001", "reason": "changed", "versions": [2], "files": ["src/.../MemberService.java"] },
-             { "id": "REQ-007", "reason": "new_code", "versions": [2], "files": ["src/.../MemberService.java"] } ],
+  "stale": [ { "id": "REQ-001", "reason": "changed", "versions": [2], "files": ["src/.../MemberService.java"],
+               "spec_versions": [], "previous_status": "" },
+             { "id": "REQ-007", "reason": "new_code", "versions": [2], "files": ["src/.../MemberService.java"],
+               "spec_versions": [], "previous_status": "" } ],
   "estimate": { "seconds": 8.1, "cost_usd": 0.036 } }
 ```
 
@@ -156,6 +160,8 @@ category 는 `API | LOGIC | DATA | ERROR`.
   그 요구사항을 다시 판정하면(또는 분석에서 판정 단계를 다시 돌리면) 빠진다. `changed` 를 먼저 준다.
   - `reason: changed` — 판정에 쓴 파일이 바뀜 (꼭 다시 판정)
   - `reason: new_code` — 미구현 후보인데 새 파일·함수가 생김 (판정 때 그 코드를 못 봤으니 다시 볼 만함. 안내용)
+  - `reason: spec` — 기획서 수정본에서 새로 생기거나 내용이 바뀐 요구사항 (맨 앞에 준다). `spec_versions`: 기획서 버전,
+    `previous_status`: 기획서가 바뀌기 전 판정 (판정 전후 비교용, 판정한 적 없으면 `""`). `versions`·`files` 는 코드 쪽 표시만 센다
 - `new_code`: 이 버전에서 새로 생긴 파일, 또는 함수·클래스가 새로 생긴 파일
 - `estimate`: 판정 호출 1번의 평균 시간·비용 (요구사항 1개 다시 판정 ≈ 1번). 기록이 없으면 `null`, 시간을 잰 기록이 없으면 `seconds` 만 `null`
 
@@ -214,6 +220,49 @@ category 는 `API | LOGIC | DATA | ERROR`.
 ```
 
 ---
+
+## 기획서 수정본 · 바뀐 부분만 다시 추출
+
+처음 올린 기획서가 v1 이다. 수정본을 올리면 **먼저 AI 없이 비교만** 하고(미리보기), 사용자가 [추출]을 누르면
+바뀐 슬라이드(pptx)·페이지(pdf)만 다시 추출해 이전 결과와 합친다. 파일은 `data/projects/<id>/spec_versions/v<n>.<확장자>`.
+분석이 실행 중이면 409.
+
+- 바뀌지 않은 슬라이드의 요구사항: 체크리스트·판정·테스트 그대로 (슬라이드 번호가 밀렸으면 출처 번호만 고침)
+- 다시 추출했는데 내용이 같은 요구사항(`kept`): 그대로
+- 새로 생기거나 내용이 바뀐 요구사항(`added`, `changed`): 체크리스트를 새로 만들고 판정·테스트는 비운다. **다시 판정 필요(`stale`, reason `spec`) 표시만** 하고 판정은 하지 않는다
+- 없어진 요구사항(`removed`): 결과와 함께 지운다
+- 슬라이드·페이지 구분이 없는 문서(md·txt·xlsx·docx)나 이전 요구사항의 위치를 슬라이드 하나로 정할 수 없으면 `mode: "full"` — 전체를 다시 추출한다 (내용이 같은 요구사항의 판정은 그대로)
+- 텍스트만 비교하므로 그림·도형만 바뀐 슬라이드는 바뀐 것으로 잡지 못한다
+
+버전 응답 (`SpecVersion`)
+
+```json
+{ "version": 2, "filename": "spec_v2.pptx", "status": "pending", "mode": "incremental", "mode_reason": "",
+  "counts": { "unchanged": 14, "modified": 1, "added": 1, "deleted": 0 },
+  "units": [ { "status": "modified", "old": { "kind": "slide", "number": 5 }, "new": { "kind": "slide", "number": 5 },
+               "title": "통합 로그인 · 비밀번호 찾기 · LOGIN-003", "requirements": ["LOGIN-003-1", "..."] },
+             { "status": "added", "old": null, "new": { "kind": "slide", "number": 16 }, "title": "...", "requirements": [] } ],
+  "affected": ["LOGIN-003-1", "..."], "unchanged_count": 108, "extract_units": 2, "estimate_usd": 0.06,
+  "added": [], "changed": [], "kept": [], "removed": [],
+  "created_at": "2026-11-16T14:00:00+00:00", "applied_at": null }
+```
+
+- `status`: `pending`(미리보기, 아직 추출 안 함) | `applied`(추출 끝)
+- `units`: 바뀐 슬라이드/페이지만 (`modified` | `added` | `deleted`). `requirements`: 그 슬라이드에 있던 요구사항 (다시 추출되거나 없어질 수 있음)
+- `affected`: 영향받는 기존 요구사항 전체, `unchanged_count`: 그대로 쓰는 요구사항 수, `extract_units`: AI 로 추출할 슬라이드 수
+- `estimate_usd`: 추출 예상 비용 (정가, 반값이면 절반쯤). 기록이 없으면 `null`
+- `added` · `changed` · `kept` · `removed`: 추출이 끝난 뒤(`applied`) 채워진다
+
+### `POST /projects/{id}/spec` — 수정본 올리기 (multipart `spec`) → `SpecVersion` (pending)
+AI 를 부르지 않는다. 이전 기획서와 달라진 내용이 없으면 400 (먼저 올려 둔 수정본은 그대로 남는다). 먼저 올려 둔 수정본이 있으면 새 것으로 바꾼다.
+
+### `GET /projects/{id}/spec/pending` — 올려 두고 아직 추출하지 않은 수정본 → `SpecVersion` | `null`
+### `DELETE /projects/{id}/spec/pending` — 올려 둔 수정본 버리기 (팝업의 [취소]) → 204
+### `POST /projects/{id}/spec/apply` — 바뀐 부분만 추출 (백그라운드) → 202
+body: `{ "batch": false }` (`true` 면 반값). 진행은 `GET /projects/{id}` 의 `progress` (`stage: "spec"`). 실패하면 수정본은 pending 으로 남는다. 올려 둔 수정본이 없으면 400.
+
+### `GET /projects/{id}/spec/versions` — 기획서 버전 기록
+`{ "current": 2, "versions": [SpecVersion(applied), ...최신부터], "pending": SpecVersion | null }`. 처음 올린 v1 은 목록에 없다.
 
 ## 화면 제안 (기업 자료 기준)
 

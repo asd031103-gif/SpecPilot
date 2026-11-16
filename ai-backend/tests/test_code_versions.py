@@ -141,7 +141,8 @@ def test_edit_rejudge_suggest_and_reupload(api_client, fake_llm, thinktree, tmp_
     assert v2["version"] == 2 and v2["source"] == "editor"
     assert v2["files"] == [{"file": MEMBER_SERVICE, "status": "modified", "added": 1, "removed": 1}]
     assert v2["affected"] == [{"id": "REQ-001", "rejudged": False}] and v2["unchanged_count"] == 0
-    assert v2["stale"] == [{"id": "REQ-001", "reason": "changed", "versions": [2], "files": [MEMBER_SERVICE]}]
+    assert v2["stale"] == [{"id": "REQ-001", "reason": "changed", "versions": [2], "files": [MEMBER_SERVICE],
+                            "spec_versions": [], "previous_status": ""}]
     assert v2["new_code"] == [] and v2["estimate"]["cost_usd"] >= 0
     assert "이미 등록된" in (project_dir / "versions" / "v1" / MEMBER_SERVICE).read_text(encoding="utf-8")
     assert "이미 가입된" in (project_dir / "code" / MEMBER_SERVICE).read_text(encoding="utf-8")

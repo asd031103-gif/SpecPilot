@@ -26,8 +26,8 @@ export const VERIFICATION_STATUS_TONE = {
 export const SIDE_NAV = [
   { key: "dashboard", label: "대시보드", icon: "LayoutGrid" },
   { key: "requirements", label: "요구사항 분석", icon: "FileText" },
-  { key: "code", label: "코드 분석", icon: "Code2" },
+  { key: "code", label: "코드 지도", icon: "Code2" },
   { key: "results", label: "검증 결과", icon: "CheckCircle2" },
-  { key: "review", label: "코드 검토", icon: "FileCode2" },
+  { key: "review", label: "코드 수정", icon: "FileCode2" },
   { key: "tests", label: "테스트 케이스", icon: "ClipboardList" },
 ];

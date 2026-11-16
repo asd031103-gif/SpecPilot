@@ -1,7 +1,8 @@
 """DB 읽기/쓰기 함수 모음. API 와 파이프라인은 이 함수들만 쓴다."""
 from __future__ import annotations
 
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy import case, delete, func, select, true
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from specpilot.db.models import (
     LLMCallRow,
     Project,
     RequirementRow,
+    SpecVersionRow,
     TestCaseRow,
     VerificationRow,
 )
@@ -127,6 +129,20 @@ PER_REQUIREMENT_STAGES = {
 }
 
 
+def avg_call_cost(session: Session, project_id: int, stage: str) -> float | None:
+    """그 단계 호출 1번의 예상 비용 (정가). 평균 토큰 수 x 지금 그 단계에 설정된 모델의 단가.
+    예전 기록이 다른 모델·반값이었어도 지금 정가로 어림한다. 이 프로젝트 기록이 없으면 모든 프로젝트, 그래도 없으면 None."""
+    from specpilot.config import STAGE_CONFIG
+    cols = (func.avg(LLMCallRow.input_tokens), func.avg(LLMCallRow.output_tokens),
+            func.avg(LLMCallRow.cache_read_tokens), func.avg(LLMCallRow.cache_write_tokens))
+    for scope in (LLMCallRow.project_id == project_id, true()):
+        row = session.execute(select(func.count(), *cols).where(LLMCallRow.stage == stage, scope)).one()
+        if row[0]:
+            return UsageRecord(stage=stage, model=STAGE_CONFIG[stage].model, input_tokens=int(row[1]), output_tokens=int(row[2]),
+                               cache_read_tokens=int(row[3]), cache_write_tokens=int(row[4])).cost_usd
+    return None
+
+
 def run_estimates(session: Session, project_id: int) -> dict:
     """실행 버튼마다 예상 비용 (정가, USD). 반값이면 이것의 절반쯤. 지금까지의 호출 기록으로 어림한다.
 
@@ -134,16 +150,7 @@ def run_estimates(session: Session, project_id: int) -> dict:
     기록이 없어 어림할 수 없으면 None.
     """
     def avg_cost(stage: str) -> float | None:
-        # 평균 토큰 수 x 지금 그 단계에 설정된 모델의 단가 (예전 기록이 다른 모델·반값이었어도 지금 정가로 어림한다)
-        from specpilot.config import STAGE_CONFIG
-        cols = (func.avg(LLMCallRow.input_tokens), func.avg(LLMCallRow.output_tokens),
-                func.avg(LLMCallRow.cache_read_tokens), func.avg(LLMCallRow.cache_write_tokens))
-        for scope in (LLMCallRow.project_id == project_id, true()):
-            row = session.execute(select(func.count(), *cols).where(LLMCallRow.stage == stage, scope)).one()
-            if row[0]:
-                return UsageRecord(stage=stage, model=STAGE_CONFIG[stage].model, input_tokens=int(row[1]), output_tokens=int(row[2]),
-                                   cache_read_tokens=int(row[3]), cache_write_tokens=int(row[4])).cost_usd
-        return None
+        return avg_call_cost(session, project_id, stage)
 
     n_req = session.scalar(select(func.count()).select_from(RequirementRow).where(RequirementRow.project_id == project_id)) or 0
     out: dict[str, float | None] = {}
@@ -329,15 +336,21 @@ def stale_requirements(session: Session, project_id: int) -> list[dict]:
     for r in rows:
         if not r.stale:
             continue
-        changed = [m for m in r.stale if m.get("reason") != "new_code"]
-        marks = changed or r.stale
+        spec = [m for m in r.stale if m.get("reason") == "spec"]          # 기획서가 바뀌어 다시 추출된 요구사항
+        code = [m for m in r.stale if m.get("reason") != "spec"]
+        changed = [m for m in code if m.get("reason") != "new_code"]
+        marks = changed or code
         out.append({
             "id": r.req_id,
-            "reason": "changed" if changed else "new_code",
-            "versions": sorted({m["version"] for m in marks}),
+            # spec: 기획서가 바뀜 | changed: 판정에 쓴 코드가 바뀜 | new_code: 미구현 후보인데 새 코드가 생김
+            "reason": "spec" if spec else "changed" if changed else "new_code",
+            "versions": sorted({m["version"] for m in marks}),           # 코드 버전
             "files": list(dict.fromkeys(f for m in marks for f in m.get("files", []))),
+            "spec_versions": sorted({m["version"] for m in spec}),       # 기획서 버전
+            "previous_status": next((m.get("previous_status", "") for m in reversed(spec)), ""),   # 기획서가 바뀌기 전 판정
         })
-    out.sort(key=lambda x: x["reason"] != "changed")
+    order = {"spec": 0, "changed": 1, "new_code": 2}
+    out.sort(key=lambda x: order[x["reason"]])
     return out
 
 
@@ -363,6 +376,78 @@ def code_version_view(row: CodeVersionRow) -> dict:
         "affected": [{"id": rid, "rejudged": rid in rejudged} for rid in row.affected or []],
         "unchanged_count": row.unchanged_count,
         "new_code": row.new_code or [],
+    }
+
+
+# ---------------------------------------------------------------- spec versions
+def current_spec_version(session: Session, project_id: int) -> int:
+    """지금 기획서의 버전 번호. 처음 올린 기획서는 1."""
+    v = session.scalar(select(func.max(SpecVersionRow.version)).where(
+        SpecVersionRow.project_id == project_id, SpecVersionRow.status == "applied"))
+    return v or 1
+
+
+def pending_spec_version(session: Session, project_id: int) -> SpecVersionRow | None:
+    """올렸지만 아직 [추출]을 누르지 않은 수정본."""
+    return session.scalar(select(SpecVersionRow).where(
+        SpecVersionRow.project_id == project_id, SpecVersionRow.status == "pending").limit(1))
+
+
+def discard_pending_spec(session: Session, project_id: int) -> bool:
+    """올려 둔 수정본을 버린다 (파일도). 버린 게 있으면 True."""
+    row = pending_spec_version(session, project_id)
+    if row is None:
+        return False
+    Path(row.path).unlink(missing_ok=True)
+    session.delete(row)
+    session.commit()
+    return True
+
+
+def add_pending_spec(session: Session, project_id: int, **fields) -> SpecVersionRow:
+    """수정본 미리보기를 적는다. 이전에 올려 둔 수정본이 있으면 버리고 새로 적는다 (번호는 지금 버전 + 1)."""
+    old = pending_spec_version(session, project_id)
+    if old is not None:
+        session.delete(old)   # 파일은 같은 이름(v<n>)으로 이미 덮어썼거나 확장자가 달라 남아도 무해하다
+        session.flush()
+    row = SpecVersionRow(project_id=project_id, version=current_spec_version(session, project_id) + 1, status="pending", **fields)
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+def apply_spec_version(session: Session, row: SpecVersionRow, *, added: list[str], changed: list[str], kept: list[str],
+                       removed: list[str], unchanged_count: int, previous_status: dict[str, str]) -> None:
+    """수정본으로 추출을 마쳤다고 적고, 새로 생기거나 바뀐 요구사항에 다시 판정 필요(기획서 변경) 표시를 남긴다.
+    결과(요구사항·체크리스트 등)는 save_result 로 먼저 저장해 둔다."""
+    row.status, row.applied_at = "applied", datetime.now(timezone.utc)
+    row.added, row.changed, row.kept, row.removed, row.unchanged_count = added, changed, kept, removed, unchanged_count
+    project = session.get(Project, row.project_id)
+    project.spec_path = row.path
+    marks = set(added) | set(changed)
+    if marks:
+        for req in session.scalars(select(RequirementRow).where(
+                RequirementRow.project_id == row.project_id, RequirementRow.req_id.in_(marks))):
+            mark = {"version": row.version, "files": [], "reason": "spec", "previous_status": previous_status.get(req.req_id, "")}
+            req.stale = [*(req.stale or []), mark]   # JSON 열은 새 목록을 넣어야 저장된다
+    session.commit()
+
+
+def spec_versions(session: Session, project_id: int) -> list[SpecVersionRow]:
+    """추출까지 마친 수정본들 (최신부터). 처음 올린 v1 은 행이 없다."""
+    return list(session.scalars(select(SpecVersionRow).where(
+        SpecVersionRow.project_id == project_id, SpecVersionRow.status == "applied").order_by(SpecVersionRow.version.desc())))
+
+
+def spec_version_view(row: SpecVersionRow) -> dict:
+    def iso(t):
+        return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).isoformat() if t else None   # SQLite 는 시간대를 버린다
+    return {
+        "version": row.version, "filename": row.filename, "status": row.status, "mode": row.mode, "mode_reason": row.mode_reason,
+        "units": row.units or [], "counts": row.counts or {}, "estimate_usd": row.estimate_usd,
+        "added": row.added or [], "changed": row.changed or [], "kept": row.kept or [], "removed": row.removed or [],
+        "unchanged_count": row.unchanged_count, "created_at": iso(row.created_at), "applied_at": iso(row.applied_at),
     }
 
 

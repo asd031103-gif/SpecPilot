@@ -29,26 +29,35 @@ export function HalfPriceDialog({ fullCost, time = "단계마다 보통 수 분,
   );
 }
 
+// 반값 버튼 하나 (누르면 HalfPriceDialog 로 한 번 확인한다). label: 버튼 글자
+export function HalfButton({ label = "반값으로 실행", fullCost, onRunHalf, disabled = false, size = "md", halfTime }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <Button variant="light" size={size} disabled={disabled} onClick={() => setAsking(true)}
+        className="shadow-none! ring-1 ring-emerald-500/60 hover:bg-emerald-50!">
+        {label}
+        {fullCost != null && <span className="font-normal opacity-80">· 약 {usd(fullCost / 2)}</span>}
+        <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-emerald-700">50%↓</span>
+      </Button>
+      {asking && <HalfPriceDialog fullCost={fullCost} time={halfTime} onConfirm={onRunHalf} onClose={() => setAsking(false)} />}
+    </>
+  );
+}
+
 // 바로 실행 버튼 옆에 같은 크기의 반값 버튼. 반값은 누르면 HalfPriceDialog 로 한 번 확인한다.
 // variant/size: 바로 실행 버튼 모양 (곳마다 원래 쓰던 값). onRunHalf 가 없으면 바로 실행 버튼만 보인다.
 export default function RunChoice({ label, fullCost, onRun, onRunHalf, running = false, disabled = false, variant = "primary", size = "md", halfTime }) {
-  const [asking, setAsking] = useState(false);
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {onRunHalf && !running && (
-        <Button variant="light" size={size} disabled={disabled} onClick={() => setAsking(true)}
-          className="shadow-none! ring-1 ring-emerald-500/60 hover:bg-emerald-50!">
-          반값으로 실행
-          {fullCost != null && <span className="font-normal opacity-80">· 약 {usd(fullCost / 2)}</span>}
-          <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-emerald-700">50%↓</span>
-        </Button>
+        <HalfButton fullCost={fullCost} onRunHalf={onRunHalf} disabled={disabled} size={size} halfTime={halfTime} />
       )}
       <Button variant={variant} size={size} disabled={running || disabled} onClick={onRun}>
         {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
         {running ? "실행 중" : label}
         {!running && fullCost != null && <span className="font-normal opacity-80">· 약 {usd(fullCost)}</span>}
       </Button>
-      {asking && <HalfPriceDialog fullCost={fullCost} time={halfTime} onConfirm={onRunHalf} onClose={() => setAsking(false)} />}
     </div>
   );
 }

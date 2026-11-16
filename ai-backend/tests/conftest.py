@@ -239,10 +239,14 @@ class FakeMessages:
                 }
 
             reqs = []
+            pages = [(p.start(), p.group(1)) for p in re.finditer(r"--- page (\d+) ---", text)]
             for m in re.finditer(r"- (REQ-\d{3}): (.+)", text):
+                # 요구사항마다 바로 앞의 페이지 표식을 출처로 (실제 추출처럼 여러 페이지가 한 번에 와도 페이지가 맞게)
+                before = [n for pos, n in pages if pos < m.start()]
+                location = f"p.{before[-1]}" if before else source_location
                 reqs.append(
                     self._requirement(
-                        m.group(1), m.group(2)[:12], m.group(2), source_document, source_location, condition="c", action="a", expected_result="e"
+                        m.group(1), m.group(2)[:12], m.group(2), source_document, location, condition="c", action="a", expected_result="e"
                     )
                 )
             return {"requirements": reqs}

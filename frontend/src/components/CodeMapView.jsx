@@ -160,7 +160,7 @@ function ScreenDetail({ projectId, data, screen }) {
   );
 }
 
-// initialScreenId: 검증 결과 탭의 "코드 분석 탭에서 보기" 로 들어오면 그 화면을 먼저 연다
+// initialScreenId: 검증 결과 탭의 "코드 지도에서 이 화면 보기" 로 들어오면 그 화면을 먼저 연다
 export default function CodeMapView({ projectId, initialScreenId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");

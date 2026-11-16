@@ -33,6 +33,7 @@ from specpilot.export.excel import export_bytes
 from specpilot.export.json_exporter import export_json_files
 from specpilot.llm import batching
 from specpilot.llm.client import LLMError
+from specpilot.pipeline import spec_update
 from specpilot.pipeline.runner import ALL_STAGES, STAGE1_STAGES, refresh_codemap_summaries, run_pipeline, verify_one
 from specpilot.verification.fix import suggest_fix
 
@@ -73,6 +74,11 @@ class RunRequest(BaseModel):
 class VerifyManyRequest(BaseModel):
     ids: list[str]
     batch: bool = True                    # 지금은 반값만 (바로 판정은 화면이 요구사항마다 /verify 를 부른다)
+
+
+class SpecApplyRequest(BaseModel):
+    batch: bool = False                   # 반값 분석
+    parallel: int = DEFAULT_PARALLEL
 
 
 class FileEdit(BaseModel):
@@ -501,6 +507,153 @@ def verify_many(project_id: int, body: VerifyManyRequest, background: Background
     return {"id": project_id, "status": "running", "ids": ids}
 
 
+# ---------------------------------------------------------------- spec versions (기획서 수정본)
+def _spec_view(session, project, row) -> dict:
+    view = repo.spec_version_view(row)
+    view["affected"] = list(dict.fromkeys(rid for u in view["units"] for rid in u["requirements"])) if row.mode == "incremental" \
+        else [r.id for r in repo.load_result(session, project.id).requirements]
+    view["extract_units"] = (view["counts"].get("modified", 0) + view["counts"].get("added", 0)) if row.mode == "incremental" else 1
+    return view
+
+
+@app.post("/projects/{project_id}/spec")
+async def upload_spec_version(project_id: int, spec: UploadFile = File(..., description="수정한 기획서"),
+                              current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """기획서 수정본을 올린다. AI 없이 이전 기획서와 비교만 해서 바뀐 슬라이드·영향받는 요구사항·예상 비용을 돌려준다.
+    추출은 하지 않는다. 화면이 보여 주고 사용자가 [추출]을 누르면 /spec/apply. 먼저 올려 둔 수정본이 있으면 바꾼다."""
+    suffix = Path(spec.filename or "").suffix.lower()
+    if suffix not in SUPPORTED:
+        raise HTTPException(400, f"지원하지 않는 기획서 형식: {suffix}")
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        _not_running(project)
+        folder = DATA_DIR / "projects" / str(project_id) / "spec_versions"
+        folder.mkdir(parents=True, exist_ok=True)
+        # 비교가 끝나기 전에는 먼저 올려 둔 수정본을 건드리지 않는다 (달라진 게 없는 파일을 올려도 미리보기가 남게)
+        path = folder / f"upload-{time.time_ns()}{suffix}"
+        path.write_bytes(await spec.read())
+        try:
+            previous = repo.load_result(session, project_id).requirements
+            if previous:
+                pv = spec_update.preview(project.spec_path, path, previous)
+            else:
+                # 아직 추출한 요구사항이 없으면 비교할 게 없다: 수정본 전체를 추출한다
+                pv = spec_update.Preview(mode="full", mode_reason="아직 추출한 요구사항이 없어 전체를 추출해요", units=[],
+                                         counts={"unchanged": 0, "modified": 0, "added": 1, "deleted": 0}, affected=[],
+                                         unchanged_count=0, extract_units=1)
+        except ValueError as err:   # 내용 없는 문서 등
+            path.unlink(missing_ok=True)
+            raise HTTPException(400, str(err)) from err
+        if not spec_update.has_changes(pv):
+            path.unlink(missing_ok=True)
+            raise HTTPException(400, "이전 기획서와 달라진 내용이 없어요")
+        if pv.mode == "incremental":
+            per_call = repo.avg_call_cost(session, project_id, "extract_requirements")
+            estimate = round(per_call * pv.extract_units, 4) if per_call is not None else None
+        else:
+            estimate = repo.run_estimates(session, project_id)["requirements"]
+        repo.discard_pending_spec(session, project_id)
+        final = folder / f"v{repo.current_spec_version(session, project_id) + 1}{suffix}"
+        path.replace(final)
+        row = repo.add_pending_spec(session, project_id, filename=spec.filename or final.name, path=str(final), mode=pv.mode,
+                                    mode_reason=pv.mode_reason, units=pv.units, counts=pv.counts, estimate_usd=estimate,
+                                    unchanged_count=pv.unchanged_count)
+        return _spec_view(session, project, row)
+    finally:
+        session.close()
+
+
+@app.get("/projects/{project_id}/spec/pending")
+def get_pending_spec(project_id: int, current_user_id: int = Depends(get_current_user_id)) -> dict | None:
+    """올려 두고 아직 [추출]을 누르지 않은 수정본 (없으면 null). 화면을 새로 열어도 미리보기를 다시 보여 줄 수 있다."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        row = repo.pending_spec_version(session, project_id)
+        return _spec_view(session, project, row) if row else None
+    finally:
+        session.close()
+
+
+@app.delete("/projects/{project_id}/spec/pending", status_code=204)
+def discard_pending_spec(project_id: int, current_user_id: int = Depends(get_current_user_id)) -> None:
+    """올려 둔 수정본을 버린다 (미리보기 팝업의 [취소])."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        _not_running(project)
+        repo.discard_pending_spec(session, project_id)
+    finally:
+        session.close()
+
+
+def _apply_spec(project_id: int, batch: bool, parallel: int) -> None:
+    """백그라운드: 올려 둔 수정본에서 바뀐 부분만 추출해 결과에 합친다. 실패하면 수정본은 pending 으로 남는다."""
+    session = get_session()
+    try:
+        project = repo.get_project(session, project_id)
+        row = repo.pending_spec_version(session, project_id)
+        if project is None or row is None:
+            return
+        existing = repo.load_result(session, project_id)
+        tracker = _Progress(project_id, {"stages": ["spec"], "batch": batch, "version": row.version})
+        total = (row.counts.get("modified", 0) + row.counts.get("added", 0)) if row.mode == "incremental" else 1
+        tracker.stage("spec", 0, total, "바뀐 부분 추출 중" if row.mode == "incremental" else "기획서 전체 추출 중")
+        if batch:
+            collector = batching.BatchCollector(store=repo.DbBatchStore(get_session, project_id), on_status=tracker.batch)
+            with collector.active():
+                applied = spec_update.apply(project.spec_path, row.path, existing, mode=row.mode, parallel=parallel)
+        else:
+            applied = spec_update.apply(project.spec_path, row.path, existing, mode=row.mode, parallel=parallel)
+        repo.save_result(session, project_id, applied.result)
+        repo.apply_spec_version(session, row, added=applied.added, changed=applied.changed, kept=applied.kept,
+                                removed=applied.removed, unchanged_count=applied.unchanged_count,
+                                previous_status=applied.previous_status)
+        repo.set_status(session, project_id, "done", progress={"stage": "done", "done": 1, "total": 1, "message": "완료"})
+    except Exception as err:  # noqa: BLE001 - 어떤 에러든 화면에 보여줘야 한다
+        log.exception("기획서 수정본 추출 실패 (project %s)", project_id)
+        repo.set_status(session, project_id, "error", error=f"{type(err).__name__}: {err}")
+    finally:
+        session.close()
+
+
+@app.post("/projects/{project_id}/spec/apply", status_code=202)
+def apply_spec(project_id: int, body: SpecApplyRequest, background: BackgroundTasks,
+               current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """올려 둔 수정본으로 바뀐 슬라이드/페이지만 다시 추출한다 (백그라운드). 진행은 /projects/{id} 의 progress 로 본다.
+    새로 생기거나 바뀐 요구사항은 다시 판정 필요(reason=spec)로 표시만 하고, 판정은 사용자가 따로 누른다."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        _not_running(project)
+        row = repo.pending_spec_version(session, project_id)
+        if row is None:
+            raise HTTPException(400, "올려 둔 기획서 수정본이 없어요")
+        repo.set_status(session, project_id, "running", progress={
+            "stage": "spec", "done": 0, "total": 0, "message": "대기", "run": {"stages": ["spec"], "batch": body.batch, "version": row.version}})
+        version = row.version
+    finally:
+        session.close()
+    background.add_task(_apply_spec, project_id, body.batch, body.parallel)
+    return {"id": project_id, "status": "running", "version": version, "batch": body.batch}
+
+
+@app.get("/projects/{project_id}/spec/versions")
+def list_spec_versions(project_id: int, current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """기획서 버전 기록. current: 지금 버전 (처음 올린 기획서는 1), versions: 추출까지 마친 수정본 (최신부터)."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        rows = repo.spec_versions(session, project_id)
+        pending = repo.pending_spec_version(session, project_id)
+        return {"current": repo.current_spec_version(session, project_id),
+                "versions": [_spec_view(session, project, r) for r in rows],
+                "pending": _spec_view(session, project, pending) if pending else None}
+    finally:
+        session.close()
+
+
 @app.get("/projects/{project_id}/requirements")
 def list_requirements(project_id: int, current_user_id: int = Depends(get_current_user_id)) -> dict:
     """요구사항 단위 구현 현황 (Traceability 화면용)."""
@@ -511,7 +664,8 @@ def list_requirements(project_id: int, current_user_id: int = Depends(get_curren
         summary = {"total": len(rows)}
         for row in rows:
             summary[row["status"]] = summary.get(row["status"], 0) + 1
-        return {"summary": summary, "requirements": rows}
+        # 다시 판정 필요 (코드나 기획서가 바뀐 뒤 아직 다시 판정하지 않은 요구사항). 코드 버전이 없어도 기획서 수정본으로 생긴다
+        return {"summary": summary, "requirements": rows, "stale": repo.stale_requirements(session, project_id)}
     finally:
         session.close()
 

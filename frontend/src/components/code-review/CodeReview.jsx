@@ -1,8 +1,8 @@
-// 코드 검토 탭: 검증 판정을 코드 위에 VS Code 방식으로 보여 주고, 코드를 고친 뒤 고른 요구사항만 다시 판정한다.
+// 코드 수정 탭: 검증 판정을 코드 위에 VS Code 방식으로 보여 주고, 코드를 고친 뒤 고른 요구사항만 다시 판정한다.
 // - 편집기에서 고치고 저장하면 새 코드 버전이 생긴다 (코드를 다시 올린 것과 같다).
 // - 바뀐 파일을 근거로 쓴 요구사항이 왼쪽 위에 모이고, 하나씩 또는 모두 다시 판정한다.
 // - 틀린 요구사항은 AI 수정 코드 추천을 받아 미리 보고, 적용해야 코드에 들어간다.
-// 코드 구조(코드 지도)는 "코드 분석" 탭이 맡으므로 여기서는 파일 목록에만 쓴다.
+// 코드 구조는 "코드 지도" 탭이 맡으므로 여기서는 파일 목록에만 쓴다.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Maximize2, Minimize2, Upload, X } from "lucide-react";
 import { downloadCode, getCodeChanges, getCodemap, getSource, saveCodeFiles, suggestFix, uploadCodeVersion, verifyRequirement } from "../../api/analysis";
@@ -170,6 +170,10 @@ function versionsText(vs) {
   return "v" + out.join(",");
 }
 
+// 꼭 다시 판정할 것: 판정에 쓴 코드가 바뀜(changed) 또는 기획서 수정본에서 새로 생기거나 바뀜(spec)
+const isMust = (x) => x.reason === "changed" || x.reason === "spec";
+const SPEC_GROUP = "\u0000spec";   // 파일별 묶음에서 기획서 때문에 걸린 요구사항을 모으는 키
+
 const JUDGE_SMALL = "h-[22px] shrink-0 rounded px-2 text-[11px] text-[#93c5fd] ring-1 ring-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-50";
 
 function StaleRow({ req, judging, busy, onJudge, onPick }) {
@@ -194,7 +198,7 @@ function ChangedSection({ changes, reqs, judging, results, onJudge, onJudgeAll, 
   const [askHalf, setAskHalf] = useState(false);
   const byId = Object.fromEntries(reqs.map((r) => [r.id, r]));
   const stale = (changes.stale ?? []).filter((x) => byId[x.id] && !results[x.id]);
-  const must = stale.filter((x) => x.reason === "changed"), maybe = stale.filter((x) => x.reason === "new_code");
+  const must = stale.filter(isMust), maybe = stale.filter((x) => x.reason === "new_code");
   const done = Object.keys(results).filter((id) => byId[id]);
   if (!must.length && !maybe.length && !done.length && !halfStatus) return null;
   const idle = (xs) => xs.map((x) => x.id).filter((id) => !judging[id]);
@@ -202,14 +206,14 @@ function ChangedSection({ changes, reqs, judging, results, onJudge, onJudgeAll, 
   const halfCost = rejudgeCost == null ? null : rejudgeCost * mustIdle.length;   // 바로 판정했을 때 예상 비용
 
   // 요구사항마다 첫 번째 바뀐 파일 하나에만 넣어 같은 줄이 두 번 나오지 않게 한다. 많이 걸린 파일부터.
-  const groups = Object.entries(must.reduce((g, x) => { (g[x.files[0] ?? ""] ??= []).push(x); return g; }, {}))
+  const groups = Object.entries(must.reduce((g, x) => { (g[x.reason === "spec" ? SPEC_GROUP : x.files[0] ?? ""] ??= []).push(x); return g; }, {}))
     .sort(([, a], [, b]) => b.length - a.length);
   const fileOpen = (f, i) => openFiles[f] ?? i === 0;
 
   return (
     <div className="border-b border-white/10 bg-blue-500/[0.07] px-3 pb-2.5 pt-2">
       <p className="flex items-center gap-1.5 text-[11px] font-bold text-white">
-        <span className="rounded bg-blue-500/20 px-1.5 text-[#93c5fd]">v{changes.version}</span>
+        <span className="rounded bg-blue-500/20 px-1.5 text-[#93c5fd]">{changes.version ? `v${changes.version}` : "기획서"}</span>
         {must.length ? <>다시 판정 필요 · {must.length}</> : "다시 판정할 요구사항 없음"}
         {must.length > 0 && (
           <button onClick={() => setOpen((v) => !v)} className="ml-auto text-[11px] font-normal text-[#93c5fd] hover:underline">{open ? "접기 ▴" : "펼치기 ▾"}</button>
@@ -217,12 +221,12 @@ function ChangedSection({ changes, reqs, judging, results, onJudge, onJudgeAll, 
       </p>
       {!compact && (
         <p className="mt-1 text-[11px] leading-4 text-[#7c8aa5]">
-          코드를 바꾼 뒤 아직 다시 판정하지 않은 요구사항이에요. 여러 번 고쳐도 쌓이고, 판정하면 빠져요.
+          코드나 기획서가 바뀐 뒤 아직 다시 판정하지 않은 요구사항이에요. 여러 번 고쳐도 쌓이고, 판정하면 빠져요.
         </p>
       )}
       {mustIdle.length > 0 && (
         <button onClick={() => onJudgeAll(mustIdle)} disabled={busy}
-          title="코드를 바꾼 뒤 아직 다시 판정하지 않은 요구사항이에요. 여러 번 고쳐도 쌓이고, 판정하면 빠져요."
+          title="코드나 기획서가 바뀐 뒤 아직 다시 판정하지 않은 요구사항이에요. 여러 번 고쳐도 쌓이고, 판정하면 빠져요."
           className="mt-2 flex w-full flex-col items-center rounded-md bg-blue-600 px-2 py-1 text-white hover:bg-blue-500 disabled:bg-[#1e293b] disabled:text-[#7c8aa5]">
           <span className="text-[12px] font-semibold">↻ 모두 다시 판정 · {mustIdle.length}개</span>
           {changes.estimate && <span className="text-[11px] text-white/70">{estimateParts(changes.estimate, mustIdle.length)}</span>}
@@ -262,18 +266,19 @@ function ChangedSection({ changes, reqs, judging, results, onJudge, onJudgeAll, 
             </div>
           )}
           {groups.map(([file, xs], i) => {
-            const isOpen = fileOpen(file, i), ids = idle(xs);
-            const versionsOf = [...new Set(xs.flatMap((x) => x.versions))].sort((a, b) => a - b);
+            const isOpen = fileOpen(file, i), ids = idle(xs), isSpec = file === SPEC_GROUP;
+            const versionsOf = [...new Set(xs.flatMap((x) => (isSpec ? x.spec_versions ?? [] : x.versions)))].sort((a, b) => a - b);
+            const label = isSpec ? "기획서가 바뀜" : file ? base(file) : "그 외";
             return (
               <div key={file} className="mb-1">
                 <div className="flex h-[24px] items-center gap-1.5">
-                  <button onClick={() => setOpenFiles((m) => ({ ...m, [file]: !isOpen }))} title={`${file} · ${versionsText(versionsOf)}에서 바뀜`} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12px] text-white hover:underline">
+                  <button onClick={() => setOpenFiles((m) => ({ ...m, [file]: !isOpen }))} title={isSpec ? `기획서 ${versionsText(versionsOf)}에서 새로 생기거나 내용이 바뀐 요구사항` : `${file} · ${versionsText(versionsOf)}에서 바뀜`} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12px] text-white hover:underline">
                     <span className="text-[10px] text-[#7c8aa5]">{isOpen ? "▾" : "▸"}</span>
-                    <span className="truncate">{file ? base(file) : "그 외"}</span>
+                    <span className="truncate">{label}</span>
                     <span className="shrink-0 text-[11px] text-[#7c8aa5]">{xs.length}{compact ? "" : ` · ${versionsText(versionsOf)}`}</span>
                   </button>
                   {ids.length > 0 && groups.length > 1 && (
-                    <button onClick={() => onJudgeAll(ids)} disabled={busy} className={JUDGE_SMALL} title={`${base(file)} 때문에 걸린 요구사항 ${ids.length}개만 다시 판정${estimateText(changes.estimate, ids.length)}`}>{compact ? "↻" : "이 파일만"}</button>
+                    <button onClick={() => onJudgeAll(ids)} disabled={busy} className={JUDGE_SMALL} title={`${label} 때문에 걸린 요구사항 ${ids.length}개만 다시 판정${estimateText(changes.estimate, ids.length)}`}>{compact ? "↻" : isSpec ? "이것만" : "이 파일만"}</button>
                   )}
                 </div>
                 {isOpen && <ul>{xs.map((x) => <StaleRow key={x.id} req={byId[x.id]} judging={judging} busy={busy} onJudge={onJudge} onPick={onPick} />)}</ul>}
@@ -471,7 +476,8 @@ function Center({ children }) {
 // onReload: 다시 판정·새 코드 버전 뒤 페이지의 요구사항을 새로 읽는다
 // running/progress: 프로젝트에서 분석(반값 다시 판정 포함)이 돌고 있으면 판정·저장 버튼을 막고 상태를 보여 준다
 // onJudgeHalf(ids): 반값으로 다시 판정 (서버 백그라운드). 시작했으면 true
-export default function CodeReview({ projectId, projectName, requirements: reqs, onNeedVerify, onFullChange, onReload, running = false, progress, rejudgeCost, onJudgeHalf }) {
+// stale: /requirements 의 다시 판정 필요 목록. 코드 버전이 하나뿐이어도 기획서 수정본으로 생길 수 있어 따로 받는다
+export default function CodeReview({ projectId, projectName, requirements: reqs, stale: reqStale = [], onNeedVerify, onFullChange, onReload, running = false, progress, rejudgeCost, onJudgeHalf }) {
   const [codeRev, setCodeRev] = useState(0);         // 코드를 다시 올리면 늘려서 파일 목록·내용을 새로 읽는다
   // 코드 지도는 파일 목록을 채우는 데만 쓴다. 지원하지 않는 프로젝트면 근거 파일만 보여 준다.
   const [cmFiles, setCmFiles] = useState(null);
@@ -542,7 +548,7 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
   // 코드가 바뀌어 아직 다시 판정하지 않은 요구사항: 물결 줄을 회색으로 낮춘다
   const dirtyFiles = useMemo(() => Object.keys(dirty).filter((f) => dirty[f]), [dirty]);
   const staleIds = useMemo(() => {
-    const s = new Set((changes?.stale ?? []).filter((x) => x.reason === "changed" && !results[x.id]).map((x) => x.id));
+    const s = new Set((changes?.stale ?? []).filter((x) => x.reason === "changed" && !results[x.id]).map((x) => x.id));   // 편집기 표시는 코드가 바뀐 것만
     if (dirtyFiles.length && reqs) for (const r of reqs) { const fs = evidenceFiles(r); if (dirtyFiles.some((f) => fs.has(f))) s.add(r.id); }
     return s;
   }, [changes, results, dirtyFiles, reqs]);
@@ -599,7 +605,7 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
       payload.forEach((p) => { texts.current[p.file] = p.content; });
       setDirty({});
       setChanges(res);
-      const n = (res.stale ?? []).filter((x) => x.reason === "changed").length;
+      const n = (res.stale ?? []).filter(isMust).length;
       flash(`v${res.version}으로 저장했어요. ${n ? `다시 판정할 요구사항이 모두 ${n}개예요 (왼쪽 위).` : "다시 판정할 요구사항은 없어요."}`);
       return true;
     } catch (e) { flash(`저장하지 못했어요: ${e.message}`); return false; }
@@ -625,7 +631,7 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
       setChanges(res);
       setCodeRev((n) => n + 1);
       await onReload?.();
-      flash(`v${res.version} 코드를 올렸어요. 바뀐 파일 ${res.files.length}개, 다시 판정할 요구사항은 모두 ${(res.stale ?? []).filter((x) => x.reason === "changed").length}개예요.`);
+      flash(`v${res.version} 코드를 올렸어요. 바뀐 파일 ${res.files.length}개, 다시 판정할 요구사항은 모두 ${(res.stale ?? []).filter(isMust).length}개예요.`);
     } catch (e) { flash(`코드를 올리지 못했어요: ${e.message}`); }
     finally { setBusy(null); }
   };
@@ -745,7 +751,7 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
   }, [D, staleIds, monacoReady]);
 
   // Monaco 한 번 만들기 (편집 영역이 그려진 뒤)
-  const ready = !!D?.verified;
+  const ready = !!D;   // 판정 전에도 코드는 열 수 있다
   useEffect(() => {
     if (!ready) return;
     let disposed = false;
@@ -848,13 +854,8 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
   }, [dirtyFiles.length]);
 
   if (!D) return <Center><p className="text-[#7c8aa5]">코드를 불러오는 중…</p></Center>;
-  if (!D.verified) return (
-    <Center>
-      <p className="text-white">아직 검증 결과가 없어요.</p>
-      <p className="text-[#7c8aa5]">검증을 실행하면 여기서 코드 위에 판정이 보여요.</p>
-      {onNeedVerify && <button onClick={onNeedVerify} className="mt-1 text-[#60a5fa] hover:underline">검증 결과 탭으로 →</button>}
-    </Center>
-  );
+  // 판정 전에도 올린 코드는 보고 고칠 수 있다. 판정하면 문제 위치가 코드 위에 표시된다
+  const unverified = !D.verified;
 
   const errs = D.problems.filter((p) => p.sev === "error").length, warns = D.problems.length - errs;
   const closeTab = (f) => {
@@ -871,7 +872,9 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
   const mods = {};
   for (const f of changes?.files ?? []) if (f.status !== "deleted") mods[f.file] = "M";
   for (const f of dirtyFiles) mods[f] = "●";
-  const pendingN = (changes?.stale ?? []).filter((x) => x.reason === "changed" && !results[x.id]).length;
+  // 코드 버전이 없으면(처음 올린 코드만) 기획서 수정본으로 생긴 목록만 보여 준다
+  const staleView = changes ?? (reqStale.length ? { version: null, source: null, files: [], affected: [], stale: reqStale, estimate: null } : null);
+  const pendingN = (changes?.stale ?? []).filter((x) => isMust(x) && !results[x.id]).length;
 
   // 요구사항 줄 옆 상태: 판정 중 / 추천 중 / 다시 판정 결과 / 추천 도착
   const badgeOf = (r) => {
@@ -910,7 +913,7 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
   return (
     <div className={`flex flex-col overflow-hidden bg-[#0b1120] text-[13px] text-[#cbd5e1] ${full ? "fixed inset-0 z-[60]" : "h-[calc(100vh-96px)] min-h-[560px] rounded-2xl shadow-lg shadow-slate-900/10 ring-1 ring-slate-900/10"}`}>
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#1e293b] bg-[#0f172a] px-4 py-1.5">
-        <span className="font-semibold text-white">코드 검토</span>
+        <span className="font-semibold text-white">코드 수정</span>
         <span className="text-[12px] text-[#7c8aa5]">판정을 코드 위에서 보고, 고친 뒤 고른 요구사항만 다시 판정해요</span>
         {full && <span className="truncate text-[12px] text-[#94a3b8]">· {projectName}</span>}
         <span className="ml-auto flex flex-wrap items-center gap-2">
@@ -952,7 +955,7 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
             <Upload className="h-3.5 w-3.5" />{busy === "upload" ? "올리는 중…" : "코드 다시 올리기 ▾"}
           </button>
           </span>
-          <button onClick={() => setShowDone((v) => !v)} className={`h-[30px] rounded-md px-2.5 text-[12px] ring-1 ${showDone ? "bg-white/10 text-white ring-white/20" : "text-[#94a3b8] ring-[#1e293b] hover:text-white"}`}>{showDone ? "✓ 구현도 보는 중" : `구현 ${doneN}개 숨김`}</button>
+          {!unverified && <button onClick={() => setShowDone((v) => !v)} className={`h-[30px] rounded-md px-2.5 text-[12px] ring-1 ${showDone ? "bg-white/10 text-white ring-white/20" : "text-[#94a3b8] ring-[#1e293b] hover:text-white"}`}>{showDone ? "✓ 구현도 보는 중" : `구현 ${doneN}개 숨김`}</button>}
           <button onClick={() => setFull((v) => !v)} className="flex h-[30px] items-center gap-1.5 rounded-md px-2.5 text-[12px] text-[#94a3b8] ring-1 ring-[#1e293b] hover:text-white" title={full ? "원래대로 (Esc)" : "화면을 꽉 채워 보기"}>
             {full ? <><Minimize2 className="h-3.5 w-3.5" />원래대로 <kbd className="text-[10px] text-[#64748b]">Esc</kbd></> : <><Maximize2 className="h-3.5 w-3.5" />전체 화면</>}
           </button>
@@ -962,8 +965,8 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
         {/* 탐색기 */}
         <div className={`flex ${full ? "w-72" : "w-64"} shrink-0 flex-col bg-[#0f172a]`}>
           <div className="sp-scroll min-h-0 flex-1 overflow-auto pb-2">
-            {changes && (
-              <ChangedSection changes={changes} reqs={reqs} judging={judging} results={results} busy={!!busy || running} compact={!full}
+            {staleView && (
+              <ChangedSection changes={staleView} reqs={reqs} judging={judging} results={results} busy={!!busy || running} compact={!full}
                 onJudge={judge} onJudgeAll={judgeAll} onPick={openReq} onOpenFile={(f) => openFile(f)}
                 halfStatus={running ? batchStatusText(progress) : null} rejudgeCost={rejudgeCost}
                 onJudgeHalf={onJudgeHalf && (async (ids) => {
@@ -971,6 +974,13 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
                   await onJudgeHalf(ids);
                 })} />
             )}
+            {unverified ? (
+              <div className="border-b border-white/10 px-4 py-3 text-[12px] leading-5 text-[#94a3b8]">
+                <p className="font-semibold text-white">아직 판정 전이에요</p>
+                <p className="mt-0.5">올린 코드는 지금 보고 고치거나 새로 올릴 수 있어요. 판정하면 문제 위치가 코드 위에 표시돼요.</p>
+                {onNeedVerify && <button onClick={onNeedVerify} className="mt-1 text-[#60a5fa] hover:underline">검증 결과 탭에서 판정하기 →</button>}
+              </div>
+            ) : (
             <Section title={`${showDone ? "요구사항" : "고칠 요구사항"} · ${shownReqs.length}`} open={sec.reqs} onToggle={() => setSec((s) => ({ ...s, reqs: !s.reqs }))}>
               <ul className="pb-1">
                 {order.map((st) => {
@@ -992,8 +1002,10 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
                 {doneN > 0 && <li><button onClick={() => setShowDone((v) => !v)} className="px-5 py-1 text-[12px] text-[#60a5fa] hover:underline">{showDone ? "구현 숨기기" : `구현 ${doneN}개 숨김 · 보기`}</button></li>}
               </ul>
             </Section>
+            )}
             <Section title={`파일 · ${D.files.length}`} open={sec.files} onToggle={() => setSec((s) => ({ ...s, files: !s.files }))}>
               <FileTree files={D.files} active={active} fileSev={D.fileSev} mods={mods} onOpen={(f) => openFile(f)} />
+              {!D.files.length && <p className="px-5 py-1 text-[12px] leading-5 text-[#7c8aa5]">이 코드 형식은 판정 전에는 파일 목록을 만들 수 없어요. 판정하면 근거로 쓴 파일이 여기에 나와요.</p>}
             </Section>
           </div>
         </div>
@@ -1017,7 +1029,7 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
           </div>
           <div className="relative min-h-0 flex-1">
             <div ref={edDiv} className="absolute inset-0" />
-            {!active && <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0b1120] text-[#7c8aa5]">왼쪽에서 요구사항이나 파일을 여세요</div>}
+            {!active && <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0b1120] text-[#7c8aa5]">{unverified ? "왼쪽에서 파일을 여세요" : "왼쪽에서 요구사항이나 파일을 여세요"}</div>}
             {loadingFile && <div className="absolute right-4 top-2 z-20 rounded bg-[#0f172a] px-2 py-1 text-[12px] text-[#7c8aa5] ring-1 ring-white/10">불러오는 중… {base(loadingFile)}</div>}
             {toast && <div className="absolute bottom-3 right-3 z-30 w-96 rounded bg-[#0f172a] p-3 shadow-2xl ring-1 ring-[#1e293b]"><span className="text-[#60a5fa]">ⓘ</span> {toast}</div>}
           </div>
@@ -1035,6 +1047,7 @@ export default function CodeReview({ projectId, projectName, requirements: reqs,
             <div className="sp-scroll min-h-0 flex-1 overflow-auto px-2 pb-2">
               {panel === "detail" ? <ReqDetail req={req} onOpenFile={openFile} act={req ? actFor(req) : null} />
                 : panel === "ai" ? <AiPanel order={sugOrder} sugs={sugs} sel={aiSel} reqs={reqs} texts={texts.current} results={results} onSel={setAiSel} onApply={applySug} onDiscard={discardSug} onShowDetail={showReq} judgeBtn={judgeBtn} />
+                : unverified ? <p className="px-3 py-2 text-[12px] text-[#7c8aa5]">판정하면 기획서와 다른 곳이 여기에 문제로 나와요.</p>
                 : probGroups.map(([file, ps]) => (
                 <div key={file}>
                   <p className="flex items-center gap-1.5 px-2 py-0.5"><ChevronDown className="h-3.5 w-3.5" />{file ? <><FileIcon path={file} /><span className="text-white">{base(file)}</span><span className="text-[12px] text-[#7c8aa5]">{file.split("/").slice(-2, -1)}</span></> : <span className="text-white">근거 코드를 못 찾은 항목</span>}<span className="rounded-full bg-[#1e293b] px-1.5 text-[11px] text-white">{ps.length}</span></p>

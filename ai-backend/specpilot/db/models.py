@@ -40,6 +40,7 @@ class Project(Base):
     test_cases: Mapped[list["TestCaseRow"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     llm_calls: Mapped[list["LLMCallRow"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     code_versions: Mapped[list["CodeVersionRow"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    spec_versions: Mapped[list["SpecVersionRow"]] = relationship(back_populates="project", cascade="all, delete-orphan")
 
 
 class CodeVersionRow(Base):
@@ -65,6 +66,38 @@ class CodeVersionRow(Base):
     project: Mapped[Project] = relationship(back_populates="code_versions")
 
 
+class SpecVersionRow(Base):
+    """기획서 버전. 처음 올린 기획서가 v1(행 없음)이고, 수정본을 올릴 때마다 한 줄씩 생긴다.
+
+    올리면 먼저 pending (AI 없이 비교만 한 미리보기). 사용자가 [추출]을 누르면 바뀐 슬라이드/페이지만 다시 추출하고 applied.
+    취소하거나 다른 수정본을 올리면 discarded. 파일은 data/projects/<id>/spec_versions/v<n><확장자> 에 둔다.
+    """
+
+    __tablename__ = "spec_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    filename: Mapped[str] = mapped_column(String(300))               # 사용자가 올린 파일 이름
+    path: Mapped[str] = mapped_column(String(500))                   # 서버에 보관한 파일
+    status: Mapped[str] = mapped_column(String(20), default="pending")   # pending | applied | discarded
+    mode: Mapped[str] = mapped_column(String(20), default="incremental")  # incremental(바뀐 부분만) | full(전체 다시)
+    mode_reason: Mapped[str] = mapped_column(Text, default="")       # full 인 이유 (슬라이드 구분 없음 등)
+    units: Mapped[list] = mapped_column(JSON, default=list)          # 슬라이드/페이지별 비교 [{status, old, new, title, requirements}]
+    counts: Mapped[dict] = mapped_column(JSON, default=dict)         # {unchanged, modified, added, deleted}
+    estimate_usd: Mapped[float | None] = mapped_column(Float, nullable=True)   # 추출 예상 비용 (정가)
+    # 추출 뒤 결과 (applied 일 때)
+    added: Mapped[list] = mapped_column(JSON, default=list)          # 새로 생긴 요구사항 ID
+    changed: Mapped[list] = mapped_column(JSON, default=list)        # 내용이 바뀐 요구사항 ID (다시 판정 필요)
+    kept: Mapped[list] = mapped_column(JSON, default=list)           # 다시 추출했지만 내용이 같아 판정을 그대로 쓴 ID
+    removed: Mapped[list] = mapped_column(JSON, default=list)        # 없어진 요구사항 ID
+    unchanged_count: Mapped[int] = mapped_column(Integer, default=0)  # 바뀌지 않은 슬라이드의 요구사항 수 (그대로 씀)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    project: Mapped[Project] = relationship(back_populates="spec_versions")
+
+
 class RequirementRow(Base):
     __tablename__ = "requirements"
 
@@ -82,6 +115,7 @@ class RequirementRow(Base):
     extra: Mapped[dict] = mapped_column(JSON, default=dict)              # 1단계 확장 필드(업무규칙·예외·출처·불확실성 등)
     # 판정 뒤 코드가 바뀌어 다시 판정이 필요하다는 표시. 버전이 바뀌어도 쌓이고, 이 요구사항을 다시 판정하면 비운다.
     # [{version, files, reason}] — reason: changed(판정에 쓴 파일이 바뀜) | new_code(미구현 후보인데 새 코드가 생김)
+    #   | spec(기획서 수정본에서 새로 생기거나 내용이 바뀜. version 은 기획서 버전, previous_status 는 바뀌기 전 판정)
     stale: Mapped[list] = mapped_column(JSON, default=list)
 
     project: Mapped[Project] = relationship(back_populates="requirements")
