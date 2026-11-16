@@ -15,6 +15,7 @@ Claude Sonnet 5 주의사항 (platform.claude.com/docs/en/models/sonnet-5/whats-
   동시에 출발한 병렬 호출들은 서로의 캐시를 못 읽는다 -> 호출부가 첫 호출 하나를 먼저 보낸다 (runner._map_requirements).
 - 응답 재사용(StageConfig.reuse_results): 완전히 같은 요청이면 API 를 부르지 않는다 (llm/result_cache.py).
 - Batch(call_llm_batch): 같은 요청을 Message Batches API 로 보내 단가 50%. 결과가 늦게 오므로 CLI 전용.
+- 반값 분석(llm/batching.py): BatchCollector 가 켜져 있으면 call_llm 이 바로 보내지 않고 모아서 배치로 보낸다.
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from typing import Any, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from specpilot.config import ANTHROPIC_API_KEY, STAGE_CONFIG, StageConfig
-from specpilot.llm import result_cache
+from specpilot.llm import batching, result_cache
 from specpilot.llm.prompts import load_prompt
 from specpilot.llm.usage import UsageRecord
 
@@ -169,10 +170,20 @@ def call_llm(
         return cached
 
     client = _get_client()
+    collector = batching.current()
     last_error: Exception | None = None
     for attempt in range(retries + 1):
-        response = _create(client, stage, params)
-        usage = _usage_from_response(stage, cfg.model, response)
+        started = time.monotonic()
+        response, reused = None, False
+        if collector is not None and attempt == 0:
+            # 반값 분석: 배치로 보내고 결과를 기다린다. 배치에서 못 받았으면(실패·만료) 아래에서 일반 호출로
+            response, reused = collector.request(stage, params, result_cache.request_key(params))
+        from_batch = response is not None
+        if response is None:
+            response = _create(client, stage, params)
+        usage = _usage_from_response(stage, cfg.model, response, batch=from_batch)
+        usage.from_cache = reused   # 예전 배치의 결과를 다시 쓴 것: 이번에 낸 돈이 없어 호출 기록·비용에서 뺀다
+        usage.seconds = 0.0 if from_batch else round(time.monotonic() - started, 2)   # 배치 대기 시간은 판정 시간이 아니다
         text = _response_text(stage, cfg, response, usage)
         try:
             parsed = schema.model_validate_json(text)

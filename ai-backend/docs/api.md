@@ -46,7 +46,19 @@
 { "stages": ["extract", "checklist", "verify", "tests"], "scope_paths": null }
 ```
 - `stages` 일부만 보내면 그 단계만 다시 돈다 (앞 단계 결과는 DB 에서 재사용). 예: 판정만 다시 → `["verify", "tests"]`
-- 응답 `202 { "id": 1, "status": "running", "stages": [...] }`. 이미 실행 중이면 `409`.
+- `"batch": true` 면 **반값 분석**: 모든 LLM 호출을 모아 Message Batches API 로 보낸다 (비용 절반).
+  단계마다 배치가 차례로 돈다 (추출 → 체크리스트 → 화면 고르기 → 컴포넌트 고르기 → 판정 → 테스트, 하나에 보통 수 분~1시간).
+  실행 중 `progress.batch = { round, waiting, stages, since, reused }`, `progress.run = { stages, batch }`.
+  서버가 다시 켜지면 돌던 분석은 `error` 가 되고 `progress.interrupted = true`. 같은 요청으로 다시 실행하면
+  이미 보낸 배치(`llm_batches` 표)의 결과를 받아 쓰고 새로 보내지 않는다 (`reused`, 비용 기록도 다시 하지 않음).
+- 응답 `202 { "id": 1, "status": "running", "stages": [...], "batch": false }`. 이미 실행 중이면 `409`.
+
+### `GET /projects/{id}/estimates` — 실행 버튼마다 예상 비용
+
+```json
+{ "requirements": 1.08, "verify": 4.64, "tests": 1.83, "all": 7.56, "rejudge": 0.036 }
+```
+정가(USD). 반값 분석은 대략 절반. 호출 1번 평균(이 프로젝트, 없으면 모든 프로젝트) x 요구사항 수로 어림하고, 어림할 수 없으면 `null`.
 
 ---
 
@@ -115,6 +127,91 @@ category 는 `API | LOGIC | DATA | ERROR`.
 ### `GET /projects/{id}/export/test-spec.xlsx` — 엑셀 다운로드
 
 시트 3개: 테스트 사양서 / 구현 현황 / 구현 체크리스트. `<a href>` 로 바로 다운로드하면 된다.
+
+---
+
+## 코드 버전 · 고른 요구사항만 다시 판정 · AI 수정 코드 추천 (코드 검토 탭)
+
+처음 올린 코드가 v1 이다. 코드를 다시 올리거나 코드 검토 탭에서 저장하면 둘 다 새 버전이 생기고,
+코드는 `data/projects/<id>/versions/v<n>/` 에 통째로 남는다. 서버 경로(`code_path`)로 만든 프로젝트는 코드를 바꿀 수 없다 (400).
+분석이 실행 중이면 409.
+
+버전 응답 (`CodeChanges`) — 직전 버전과 비교한 결과. LLM 을 부르지 않는다.
+
+```json
+{ "version": 2, "source": "editor", "created_at": "2026-11-15T05:31:00+00:00",
+  "files": [ { "file": "src/.../MemberService.java", "status": "modified", "added": 1, "removed": 1 } ],
+  "affected": [ { "id": "REQ-001", "rejudged": false } ],
+  "unchanged_count": 12,
+  "new_code": ["src/.../MemberService.java"],
+  "stale": [ { "id": "REQ-001", "reason": "changed", "versions": [2], "files": ["src/.../MemberService.java"] },
+             { "id": "REQ-007", "reason": "new_code", "versions": [2], "files": ["src/.../MemberService.java"] } ],
+  "estimate": { "seconds": 8.1, "cost_usd": 0.036 } }
+```
+
+- `status`: `modified` | `added` | `deleted`
+- `affected`: 바뀐 파일을 판정 때 LLM 에 보여줬거나(`shown_code`) 근거로 쓴 요구사항. 새로 생긴 파일은 아직 아무 요구사항도 본 적이 없어 여기에 잡히지 않는다.
+- `rejudged`: 이 버전에서 다시 판정했는지. `unchanged_count`: 나머지 요구사항 수 (이전 판정을 그대로 쓴다)
+- `stale`: **아직 다시 판정하지 않은 요구사항 전체.** 최신 버전만이 아니라 버전이 여러 번 바뀌어도 쌓이고,
+  그 요구사항을 다시 판정하면(또는 분석에서 판정 단계를 다시 돌리면) 빠진다. `changed` 를 먼저 준다.
+  - `reason: changed` — 판정에 쓴 파일이 바뀜 (꼭 다시 판정)
+  - `reason: new_code` — 미구현 후보인데 새 파일·함수가 생김 (판정 때 그 코드를 못 봤으니 다시 볼 만함. 안내용)
+- `new_code`: 이 버전에서 새로 생긴 파일, 또는 함수·클래스가 새로 생긴 파일
+- `estimate`: 판정 호출 1번의 평균 시간·비용 (요구사항 1개 다시 판정 ≈ 1번). 기록이 없으면 `null`, 시간을 잰 기록이 없으면 `seconds` 만 `null`
+
+### `POST /projects/{id}/code` — 코드 다시 올리기 (multipart `code_zip`) → `CodeChanges`
+
+달라진 코드 파일이 없으면 400.
+
+### `PUT /projects/{id}/code/files` — 고친 파일 저장 → `CodeChanges`
+
+```json
+{ "files": [ { "file": "src/.../MemberService.java", "content": "파일 전체 내용" } ] }
+```
+
+이미 있는 코드 파일만 고칠 수 있다. 바뀐 내용이 없으면 400.
+
+### `GET /projects/{id}/code/download?changed_only=false` — 지금 코드 zip 내려받기
+
+저장은 서버의 코드만 바꾸고 내 PC 파일은 그대로라, 고친 코드를 가져갈 때 쓴다.
+`changed_only=true` 면 마지막으로 올린 코드(다시 올린 적이 없으면 v1) 이후 바뀌었거나 새로 생긴 파일만 넣고,
+지워진 파일은 `SPECPILOT_변경_안내.txt` 에 적는다. 바뀐 게 없으면 400.
+
+### `GET /projects/{id}/code/changes` — 최신 버전의 `CodeChanges` (코드를 한 번만 올렸으면 `null`)
+
+### `POST /projects/{id}/requirements/{req_id}/verify` — 요구사항 하나만 다시 판정 (동기, 보통 수십 초)
+
+그 요구사항만 판정한다. 다른 요구사항·테스트 케이스는 그대로. 빠르게 하려고 보통 판정 LLM 1번만 부른다:
+
+- 요약: 바뀐 코드의 요약은 저장·다시 올리기 직후 백그라운드로 만든다. 다시 판정은 기다리지 않고 예전 요약을 쓴다.
+- 화면·컴포넌트: 지난번에 고른 것을 다시 쓰고, 그 코드는 지금 파일에서 새로 읽는다.
+  노드(파일·클래스·함수)가 생기거나 없어졌거나, 지난 판정이 미구현 후보면 다시 고른다 (저렴한 모델 2번).
+
+```json
+{ "requirement": { "...": "/requirements 의 한 줄과 같은 모양" },
+  "previous_status": "불일치",
+  "usage": { "model": "claude-sonnet-5", "calls": 3, "seconds": 21.4, "cost_usd": 0.0123 } }
+```
+
+### `POST /projects/{id}/requirements/verify-many` — 고른 요구사항들을 반값으로 다시 판정 (백그라운드)
+
+`{ "ids": ["REQ-001", "REQ-004"], "batch": true }` → `202 { "id", "status": "running", "ids": [...] }`.
+진행은 `GET /projects/{id}` 의 `progress` (stage `rejudge`). 끝난 요구사항부터 저장하고, 다시 판정 필요 표시를 지운다.
+
+### `POST /projects/{id}/requirements/{req_id}/suggest-fix` — AI 수정 코드 추천 (LLM 1번)
+
+불일치·부분구현·미구현 후보인 항목이 있는 요구사항만 (없으면 400). 판정에 쓴 코드 범위 안에서만 바꾸는 수정안을 돌려주고,
+코드는 바꾸지 않는다. 범위를 벗어나거나 서로 겹친 수정안은 버리고 그 수를 `dropped` 로 알린다.
+끼워 넣기는 `end_line = start_line - 1` (start_line 줄 앞에 들어간다). 호출 기록은 사용량의 `fix` 단계로 잡힌다.
+
+```json
+{ "summary": "중복 이메일 메시지를 기획서 문구로 바꿔요.",
+  "hunks": [ { "file": "src/.../MemberService.java", "start_line": 55, "end_line": 55,
+               "old_text": "    throw new IllegalStateException(\"이미 등록된 이메일입니다.\");",
+               "new_text": "    throw new IllegalStateException(\"이미 가입된 이메일입니다.\");" } ],
+  "dropped": 0,
+  "usage": { "model": "claude-sonnet-5", "calls": 1, "seconds": 9.4, "cost_usd": 0.021 } }
+```
 
 ---
 

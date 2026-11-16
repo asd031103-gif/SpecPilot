@@ -1,5 +1,16 @@
 # 변경 기록
 
+## 2026-11-16 — 체크리스트를 AI 대신 프로그램으로 (팀 결정)
+
+- **체크리스트 단계가 AI 호출 없이 돈다** (`requirements/rule_checklist.py`, 기본 `SPECPILOT_CHECKLIST_MODE=rule`).
+  추출이 이미 나눠 둔 칸을 옮긴다: 동작+결과 → API 1개, 업무 규칙마다 LOGIC 1개, 예외마다 ERROR 1개.
+  겹치는 항목은 지우고(ERROR > LOGIC > API 순으로 남김), 원문에만 있는 화면 문구는 채운다. keywords 는 빈 배열 (코드 고르기에 안 쓰임).
+- 근거 (같은 Claude 요구사항 113개, 체크리스트만 바꿈): 판정 정답지 19개 Sonnet 18/19 → 프로그램 19/19, 추출 값 정답지 51/51 둘 다.
+  체크리스트 비용 약 $0.90 → 0원. 항목 212 → 229개라 판정 비용은 조금 오른다 (19개 기준 $0.70 → $0.87).
+- 예상 비용(`/estimates`)의 요구사항 분석 = 추출만. 반값 분석의 배치는 단계 하나가 줄어 5번.
+- 예전 방식: `SPECPILOT_CHECKLIST_MODE=ai` (`requirements/checklist.py`, `prompts/make_checklist.md` 그대로 둠).
+- 실험 코드(`experiments/qwen_extract/`, Qwen 추출·체크리스트 비교)는 지웠다. 필요한 로직은 이 모듈로 옮겼고 실험 때와 같은 결과인지 테스트로 확인한다 (`tests/test_rule_checklist.py`).
+
 ## 0.3.5 (2026-10-14) — 기획서 확인 필요 표시
 
 - **추출 단계의 `NEEDS_REVIEW` 를 판정 결과에 함께 싣는다** (`aggregate.spec_review_reason`, `RequirementStatus.spec_review`).

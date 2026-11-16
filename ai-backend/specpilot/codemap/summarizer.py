@@ -13,6 +13,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from specpilot.llm import batching
 from specpilot.code.chunk import estimate_tokens
 from specpilot.codemap.indexer import CodeMap, CodeNode
 from specpilot.codemap.navigator import clean_key
@@ -105,9 +106,10 @@ def summarize_codemap(cm: CodeMap, parallel: int = DEFAULT_PARALLEL) -> list[Usa
     if todo:
         sources = {n.id: _node_source(root, n, file_cache) for n in todo}
         batches = _batches(todo, sources)
-        workers = max(1, min(parallel, len(batches)))
+        workers = max(1, len(batches) if batching.current() is not None else min(parallel, len(batches)))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for summaries, usage in pool.map(lambda b: _summarize_batch(b, sources), batches):
+            futures = [batching.submit_with_context(pool, _summarize_batch, b, sources) for b in batches]
+            for summaries, usage in (f.result() for f in futures):
                 usages.append(usage)
                 for nid, text in summaries.items():
                     cm.nodes[nid].summary = text

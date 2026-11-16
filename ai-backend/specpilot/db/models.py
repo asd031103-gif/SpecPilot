@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -39,6 +39,30 @@ class Project(Base):
     verifications: Mapped[list["VerificationRow"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     test_cases: Mapped[list["TestCaseRow"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     llm_calls: Mapped[list["LLMCallRow"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    code_versions: Mapped[list["CodeVersionRow"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+
+
+class CodeVersionRow(Base):
+    """코드 버전. 처음 올린 코드가 v1(행 없음)이고, 다시 올리거나 코드 검토 탭에서 저장할 때마다 한 줄씩 생긴다.
+
+    직전 버전과 비교한 결과(바뀐 파일, 그 파일을 근거로 쓴 요구사항)를 함께 남겨, 고른 요구사항만 다시 판정하게 한다.
+    코드 자체는 data/projects/<id>/versions/v<n>/ 에 통째로 복사해 둔다 (api/main.py).
+    """
+
+    __tablename__ = "code_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(20))                  # upload | editor
+    files: Mapped[list] = mapped_column(JSON, default=list)          # [{file, status, added, removed}]
+    affected: Mapped[list] = mapped_column(JSON, default=list)       # 바뀐 파일을 근거·판정 코드로 쓴 요구사항 ID
+    rejudged: Mapped[list] = mapped_column(JSON, default=list)       # 이 버전에서 다시 판정한 요구사항 ID
+    unchanged_count: Mapped[int] = mapped_column(Integer, default=0)  # 나머지 요구사항 수 (이전 판정을 그대로 쓴다)
+    new_code: Mapped[list] = mapped_column(JSON, default=list)        # 새로 생긴 파일·함수가 있는 파일 (미구현 후보 안내용)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+    project: Mapped[Project] = relationship(back_populates="code_versions")
 
 
 class RequirementRow(Base):
@@ -56,6 +80,9 @@ class RequirementRow(Base):
     shown_code: Mapped[list] = mapped_column(JSON, default=list)         # 판정 때 보여준 코드 조각
     code_selection: Mapped[dict] = mapped_column(JSON, default=dict)     # 고른 화면·컴포넌트와 이유 (codemap.navigator)
     extra: Mapped[dict] = mapped_column(JSON, default=dict)              # 1단계 확장 필드(업무규칙·예외·출처·불확실성 등)
+    # 판정 뒤 코드가 바뀌어 다시 판정이 필요하다는 표시. 버전이 바뀌어도 쌓이고, 이 요구사항을 다시 판정하면 비운다.
+    # [{version, files, reason}] — reason: changed(판정에 쓴 파일이 바뀜) | new_code(미구현 후보인데 새 코드가 생김)
+    stale: Mapped[list] = mapped_column(JSON, default=list)
 
     project: Mapped[Project] = relationship(back_populates="requirements")
 
@@ -120,6 +147,22 @@ class LLMCallRow(Base):
     cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)   # 요청~응답 시간 (배치 호출은 0)
+    batch: Mapped[bool] = mapped_column(Boolean, default=False)   # 반값 분석(Message Batches)으로 부른 호출. cost_usd 는 할인된 값
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
     project: Mapped[Project] = relationship(back_populates="llm_calls")
+
+
+class LLMBatchRow(Base):
+    """반값 분석으로 보낸 배치. 서버가 꺼졌다 켜져 같은 분석을 다시 돌리면 같은 요청은 이 배치의 결과를 받아 쓴다."""
+
+    __tablename__ = "llm_batches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    batch_id: Mapped[str] = mapped_column(String(80), index=True)
+    stage: Mapped[str] = mapped_column(String(200))
+    keys: Mapped[list] = mapped_column(JSON, default=list)          # 요청 키 (llm/result_cache.request_key)
+    ended: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)

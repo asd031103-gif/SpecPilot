@@ -73,6 +73,8 @@ STAGE_CONFIG: dict[str, StageConfig] = {
     # 응답 재사용(reuse_results)은 흔들림 측정 실험 때문에 끈 채로 둔다.
     "verify":               StageConfig(DEFAULT_MODEL, max_tokens=16384, thinking="adaptive", effort="medium", cache_system=True),
     "gen_tests":            StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="disabled"),
+    # 코드 검토 탭의 AI 수정 코드 추천. 사용자가 누른 요구사항 하나만 부른다. 코드를 바꾸는 일이라 판정과 같은 모델·생각 수준.
+    "suggest_fix":          StageConfig(DEFAULT_MODEL, max_tokens=12000, thinking="adaptive", effort="medium"),
 }
 
 # 100만 토큰당 USD. 비용 추정용이며 실제 청구는 제공사 콘솔이 기준이다.
@@ -83,6 +85,12 @@ PRICES: dict[str, dict[str, float]] = {
     # 프롬프트 10만 토큰 이하 단가. 넘으면 5배($0.50/$2.50)지만 요약·고르기 호출은 몇천 토큰이라 해당하지 않는다.
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
 }
+
+# 체크리스트 만드는 방법. rule(기본): 추출된 칸(동작·업무 규칙·예외)을 프로그램이 항목으로 옮긴다 (AI 호출 없음, 0원,
+# requirements/rule_checklist.py). ai: 예전처럼 요구사항마다 Sonnet 을 부른다 (prompts/make_checklist.md).
+CHECKLIST_MODE = os.getenv("SPECPILOT_CHECKLIST_MODE", "rule")
+if CHECKLIST_MODE not in ("rule", "ai"):
+    raise ValueError(f"SPECPILOT_CHECKLIST_MODE={CHECKLIST_MODE!r}: rule 또는 ai 만 됩니다")
 
 # 판정 호출 한 번에 묶을 체크리스트 항목 수. 항목이 이보다 많으면 여러 번에 나눠 부른다.
 # 너무 크게 잡으면 항목 하나하나를 덜 꼼꼼히 볼 수 있으므로 정확도를 보며 조정한다.

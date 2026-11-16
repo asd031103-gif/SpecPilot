@@ -1,5 +1,7 @@
-import { ArrowRight, Check, Loader2, Play, X } from "lucide-react";
-import { Button, Card, ResultTone } from "./ui";
+import { ArrowRight, Check, Loader2, X } from "lucide-react";
+import { batchStatusText } from "../utils/halfPrice";
+import RunChoice from "./RunChoice";
+import { Card, ResultTone } from "./ui";
 import { VERIFICATION_STATUS_TONE } from "../data/mockData";
 import { NEEDS_REVIEW, VERIFICATION_VIEW, countBy, isNeedsReview } from "../hooks/useRequirementFilters";
 import { verdictReasonText } from "../utils/requirementArea";
@@ -110,7 +112,7 @@ function StepCard({ index, label, value, cost, done, active, failed, progress, o
 
 // 대시보드: 단계별 진행·비용, 구현 상태, 화면별 현황, 먼저 확인할 항목.
 // onOpenTab(key): 탭 이동. onOpenResults({ status } | { reqId }): 검증 결과를 걸러서 연다. onOpenRequirement(reqId).
-export default function ProjectDashboard({ project, requirements, running, onRunAll, onOpenTab, onOpenResults, onOpenRequirement }) {
+export default function ProjectDashboard({ project, requirements, running, onRunAll, onRunAllHalf, fullCost, onOpenTab, onOpenResults, onOpenRequirement }) {
   const counts = project.counts ?? {};
   const byStep = project.usage?.by_step ?? {};
   const reqs = requirements?.requirements ?? [];
@@ -155,11 +157,12 @@ export default function ProjectDashboard({ project, requirements, running, onRun
       <Card className="p-6">
         <div className="flex items-center justify-between gap-4">
           <h2 className="text-base font-bold text-slate-900">진행 단계</h2>
-          <Button size="sm" variant="secondary" disabled={running} onClick={onRunAll}>
-            <Play className="h-4 w-4" />
-            전체 한 번에 분석
-          </Button>
+          <RunChoice label="전체 한 번에 분석" variant="secondary" size="sm" fullCost={fullCost} onRun={onRunAll}
+            onRunHalf={onRunAllHalf} running={running} halfTime="단계마다 보통 수 분~1시간, 전체를 돌리면 길면 몇 시간" />
         </div>
+        {running && batchStatusText(project?.progress) && (
+          <p className="mt-3 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-700 ring-1 ring-amber-200">⏳ {batchStatusText(project.progress)}</p>
+        )}
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {steps.map((step, i) => (
             <StepCard

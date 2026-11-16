@@ -32,6 +32,8 @@ import ProjectDashboard from "../components/ProjectDashboard";
 import RequirementMasterDetail from "../components/RequirementMasterDetail";
 import CodeMapView from "../components/CodeMapView";
 import CodeReview from "../components/code-review/CodeReview";
+import { batchStatusText } from "../utils/halfPrice";
+import RunChoice from "../components/RunChoice";
 import CodeSelection, { AreaTag } from "../components/CodeSelection";
 import { FilterChip, SearchInput } from "../components/RequirementFilters";
 import {
@@ -49,7 +51,7 @@ import {
   VERIFICATION_STATUS_TONE,
   SIDE_NAV,
 } from "../data/mockData";
-import { updateProject, deleteProject, getEvidence, downloadTestSpec } from "../api/analysis";
+import { updateProject, deleteProject, getEvidence, downloadTestSpec, getEstimates, verifyManyHalfPrice } from "../api/analysis";
 import { useAnalysisProject } from "../hooks/useAnalysisProject";
 import { specScreenOf, verdictReasonText } from "../utils/requirementArea";
 
@@ -84,7 +86,13 @@ function EmptyState({ icon: Icon, title, description, actionLabel, onAction }) {
 }
 
 // 탭마다 그 탭을 채우는 단계만 돌리는 버튼. 다른 단계가 도는 동안에는 진행 상황을 보여 주고 막아 둔다.
-function StageAction({ title, description, actionLabel, onRun, running: busy, progress, blockedReason, warning }) {
+// onRunHalf: 반값 분석으로 실행 (비용 절반, 단계마다 보통 수 분~1시간). fullCost: 정가 예상 비용 (모르면 null)
+function StageAction({ title, description, actionLabel, onRun, onRunHalf, fullCost, running: busy, progress, blockedReason, warning }) {
+  const batchLine = busy ? batchStatusText(progress) : null;
+  const start = (half) => {
+    if (warning && !window.confirm(warning)) return;
+    half ? onRunHalf() : onRun();
+  };
   return (
     <Card className="mt-6 flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
@@ -94,18 +102,13 @@ function StageAction({ title, description, actionLabel, onRun, running: busy, pr
             ? `${progress?.message ?? "분석 중이에요..."} (${progress?.done ?? 0}/${progress?.total ?? 0})`
             : blockedReason || description}
         </p>
+        {batchLine && <p className="mt-1 text-xs font-medium text-amber-600">⏳ {batchLine}</p>}
       </div>
-      <Button
-        onClick={() => {
-          if (warning && !window.confirm(warning)) return;
-          onRun();
-        }}
-        disabled={busy || Boolean(blockedReason)}
-        className="shrink-0"
-      >
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-        {busy ? "실행 중" : actionLabel}
-      </Button>
+      <div className="shrink-0">
+        <RunChoice label={actionLabel} fullCost={fullCost} onRun={() => start(false)}
+          onRunHalf={onRunHalf ? () => start(true) : undefined}
+          running={busy} disabled={Boolean(blockedReason)} />
+      </div>
     </Card>
   );
 }
@@ -842,9 +845,18 @@ function SettingsTab({ project, onRenamed, onDeleted }) {
 export default function ProjectDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { project, requirements, testCases, loading, error, runStages, runPipeline, setProject } =
+  const { project, requirements, testCases, loading, error, runStages, runPipeline, reloadResults, setProject } =
     useAnalysisProject(id);
   const [activeNav, setActiveNav] = useState("dashboard");
+  // 실행 버튼마다 예상 비용 (정가). 분석이 끝날 때마다 새로 읽는다
+  const [estimates, setEstimates] = useState(null);
+  const projectStatus = project?.status;
+  useEffect(() => {
+    if (!id || projectStatus === "running") return;
+    let off = false;
+    getEstimates(id).then((e) => !off && setEstimates(e)).catch(() => {});
+    return () => { off = true; };
+  }, [id, projectStatus]);
   // 왼쪽 메뉴 접기 (아이콘만). 이 브라우저에 기억해 다음에 열어도 그대로
   const [menuMin, setMenuMin] = useState(() => {
     try { return localStorage.getItem("sp-menu-min") === "1"; } catch { return false; }
@@ -925,6 +937,7 @@ export default function ProjectDetailPage() {
   // 단계별 결과가 있는지는 서버가 알려 주는 개수로 판단한다 (단계를 탭마다 따로 돌리므로 status 만으로는 모른다)
   const counts = proj.counts ?? {};
   const running = proj.status === "running";
+  const runInfo = proj.progress?.run;
   const runningStage = running ? proj.progress?.stage : null;
   const hasRequirements = counts.requirements > 0;
   const hasVerifications = counts.verifications > 0;
@@ -1035,6 +1048,11 @@ export default function ProjectDetailPage() {
                   if (hasRequirements && !window.confirm("처음부터 전체를 다시 분석해요. 기존 결과는 모두 바뀌어요. 계속할까요?")) return;
                   runPipeline();
                 }}
+                onRunAllHalf={() => {
+                  if (hasRequirements && !window.confirm("처음부터 전체를 다시 분석해요. 기존 결과는 모두 바뀌어요. 계속할까요?")) return;
+                  runPipeline({ batch: true });
+                }}
+                fullCost={estimates?.all ?? null}
                 onOpenTab={selectNav}
                 onOpenResults={openResults}
                 onOpenRequirement={openRequirement}
@@ -1044,9 +1062,29 @@ export default function ProjectDetailPage() {
             {activeNav !== "settings" && proj.status === "error" && (
               <div className="mt-6 flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/60 p-5">
                 <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-500" />
-                <p className="text-sm text-rose-600">
-                  {proj.error || "분석 중 오류가 발생했어요."} 끝난 단계의 결과는 남아 있으니, 실패한 단계의 버튼을 다시 눌러 주세요.
-                </p>
+                <div className="min-w-0">
+                  <p className="text-sm text-rose-600">
+                    {proj.error || "분석 중 오류가 발생했어요."} 끝난 단계의 결과는 남아 있으니, 실패한 단계의 버튼을 다시 눌러 주세요.
+                  </p>
+                  {runInfo?.batch && proj.progress?.interrupted && (
+                    <Button
+                      size="sm"
+                      className="mt-3"
+                      onClick={async () => {
+                        try {
+                          if (runInfo.stages?.[0] === "rejudge") {
+                            await verifyManyHalfPrice(proj.id, runInfo.ids ?? []);
+                            await reloadResults();
+                          } else {
+                            await runStages(runInfo.stages, { batch: true });
+                          }
+                        } catch (e) { window.alert(e.message); }
+                      }}
+                    >
+                      <Play className="h-4 w-4" />이어서 실행 (반값)
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1061,6 +1099,8 @@ export default function ProjectDetailPage() {
                   }
                   actionLabel={hasRequirements ? "다시 분석" : "요구사항 분석"}
                   onRun={() => runStages(["extract", "checklist"])}
+                  onRunHalf={() => runStages(["extract", "checklist"], { batch: true })}
+                  fullCost={estimates?.requirements ?? null}
                   running={running}
                   progress={proj.progress}
                   warning={
@@ -1095,6 +1135,8 @@ export default function ProjectDetailPage() {
                   description="요구사항마다 관련 화면과 코드를 골라 구현 여부를 판정해요. 결과는 검증 결과 탭에 나와요. 아래 코드 지도는 AI 없이 바로 보여요."
                   actionLabel={hasVerifications ? "다시 판정" : "코드 분석 시작"}
                   onRun={() => runStages(["verify"])}
+                  onRunHalf={() => runStages(["verify"], { batch: true })}
+                  fullCost={estimates?.verify ?? null}
                   running={running}
                   progress={proj.progress}
                   blockedReason={needChecklist}
@@ -1105,6 +1147,11 @@ export default function ProjectDetailPage() {
 
             {activeNav === "results" && (
               <div className="mt-6">
+                {running && ["verify", "rejudge"].includes(runningStage) && batchStatusText(proj.progress) && (
+                  <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-700 ring-1 ring-amber-200">
+                    ⏳ {batchStatusText(proj.progress)}. 끝나면 여기 결과가 바뀌어요.
+                  </p>
+                )}
                 {hasVerifications && requirements ? (
                   <ComparisonResults
                     key={JSON.stringify(resultsFocus)}
@@ -1139,6 +1186,14 @@ export default function ProjectDetailPage() {
                   requirements={requirements.requirements}
                   onNeedVerify={() => selectNav("results")}
                   onFullChange={setReviewFull}
+                  onReload={reloadResults}
+                  running={running}
+                  progress={proj.progress}
+                  rejudgeCost={estimates?.rejudge ?? null}
+                  onJudgeHalf={async (ids) => {
+                    try { await verifyManyHalfPrice(proj.id, ids); await reloadResults(); return true; }
+                    catch (e) { window.alert(e.message); return false; }
+                  }}
                 />
               ) : (
                 <EmptyState
@@ -1158,6 +1213,8 @@ export default function ProjectDetailPage() {
                   description="요구사항과 체크리스트로 테스트 사양서를 만들어요. 판정을 먼저 하면 판정 결과가 비고에 함께 적혀요."
                   actionLabel={hasTests ? "다시 생성" : "테스트 케이스 생성"}
                   onRun={() => runStages(["tests"])}
+                  onRunHalf={() => runStages(["tests"], { batch: true })}
+                  fullCost={estimates?.tests ?? null}
                   running={running}
                   progress={proj.progress}
                   blockedReason={needChecklist}

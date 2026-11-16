@@ -24,7 +24,7 @@ def _snapshot(result):
     return ([r.model_dump(mode="json") for r in result.requirements], [c.model_dump(mode="json") for c in result.checklist])
 
 
-def test_system_prompt_cached_only_for_stage1(fake_llm, stage1_spec, thinktree):
+def test_system_prompt_cached_only_for_stage1(fake_llm, stage1_spec, thinktree, ai_checklist):
     spring, _, _ = thinktree
     run_pipeline(read_document(stage1_spec), spring)
     by_schema = {}
@@ -72,14 +72,14 @@ def test_reuse_can_be_disabled(fake_llm, stage1_spec, monkeypatch):
     assert len(fake_llm.calls) == 2 * n_first
 
 
-def test_parallel_checklist_runs_first_requirement_alone(fake_llm, stage1_spec):
+def test_parallel_checklist_runs_first_requirement_alone(fake_llm, stage1_spec, ai_checklist):
     spec = stage1_spec
     result = _stage1(spec, parallel=4)
     checklist_calls = [c for c in fake_llm.calls if c["schema"] == "ChecklistItemList"]
     assert f'"id": "{result.requirements[0].id}"' in checklist_calls[0]["text"]
 
 
-def test_batch_gives_same_result_at_half_price(fake_llm, stage1_spec, monkeypatch):
+def test_batch_gives_same_result_at_half_price(fake_llm, stage1_spec, monkeypatch, ai_checklist):
     monkeypatch.setattr(config, "RESULT_CACHE_ENABLED", False)
     spec = stage1_spec
     normal = _stage1(spec, parallel=1)
@@ -93,9 +93,9 @@ def test_batch_gives_same_result_at_half_price(fake_llm, stage1_spec, monkeypatc
     assert b["total_cost_usd"] == pytest.approx(n["total_cost_usd"] / 2, abs=1e-4)
 
 
-def test_batch_failed_request_falls_back_to_normal_call(fake_llm, stage1_spec):
+def test_batch_failed_request_falls_back_to_normal_call(fake_llm, stage1_spec, ai_checklist):
     spec = stage1_spec
-    fake_llm.batches.fail_ids = {"make_checklist-0"}
+    fake_llm.batches.fail_first_of = "ChecklistItem"
     result = _stage1(spec, batch=True)
     assert result.items_of(result.requirements[0].id)      # 실패한 요구사항도 체크리스트가 있음
     usage = [r for r in result.usage.records if r.stage == "make_checklist"]
@@ -164,3 +164,26 @@ def test_stage1_gold_file_is_valid():
     gold = json.loads((BACKEND_SCRIPTS.parent / "sample" / "thinktree" / "ground_truth_stage1.json").read_text(encoding="utf-8"))
     ids = [g["id"] for g in gold["items"]]
     assert len(ids) == len(set(ids)) and all(g["must_include"] for g in gold["items"])
+
+
+def test_verify_groups_requirements_that_see_the_same_code(fake_llm, stage1_spec, thinktree, monkeypatch):
+    """같은 코드를 보는 요구사항끼리 묶어, 첫 판정이 코드를 캐시에 넣은 뒤 나머지가 읽는다. 보내는 내용은 그대로."""
+    monkeypatch.setattr(config, "RESULT_CACHE_ENABLED", False)
+    spring, _, _ = thinktree
+    result = run_pipeline(read_document(stage1_spec), spring, parallel=4)
+    verify_calls = [c for c in fake_llm.calls if c["schema"] == "VerificationList"]
+    code_of = lambda c: c["text"].split("요구사항:\n", 1)[0]      # noqa: E731 - 코드 블록 (질문 앞부분)
+    seen: dict[str, int] = {}
+    for c in verify_calls:
+        seen[code_of(c)] = seen.get(code_of(c), 0) + 1
+    shared = {code for code, n in seen.items() if n > 1}
+    assert shared, "테스트 기획서에 같은 코드를 보는 요구사항이 있어야 묶음을 확인할 수 있다"
+    for c in verify_calls:
+        assert c["cached"] == (code_of(c) in shared)                # 혼자인 요구사항은 캐시 저장 요금을 내지 않는다
+    # 묶음마다 첫 판정이 모두 끝난 뒤에 나머지가 나간다 (캐시는 첫 응답 뒤에 읽을 수 있다)
+    order = [code_of(c) for c in verify_calls]
+    first_seen = {code: order.index(code) for code in shared}
+    later = [i for i, code in enumerate(order) if code in shared and i != first_seen[code]]
+    assert max(first_seen.values()) < min(later)
+    # 묶어 돌려도 판정 결과의 순서·개수는 요구사항 순서 그대로
+    assert [v.checklist_item_id for v in result.verifications] == [it.id for it in result.checklist]

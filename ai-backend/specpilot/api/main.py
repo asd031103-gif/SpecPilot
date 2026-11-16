@@ -4,10 +4,14 @@
 """
 from __future__ import annotations
 
+import copy
 import logging
 import shutil
+import threading
+import time
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,14 +22,19 @@ from pydantic import BaseModel
 
 from specpilot.api.auth import get_current_user_id
 from specpilot.api.codemap_view import describe_selection, project_codemap, try_load_codemap
+from specpilot.code import versions
 from specpilot.code.loader import load_repo
+from specpilot.codemap.build import UnsupportedProjectError
 from specpilot.config import CORS_ORIGINS, DATA_DIR, DEFAULT_PARALLEL
 from specpilot.db import repository as repo
 from specpilot.db.session import get_session, init_db
 from specpilot.documents.parsers import SUPPORTED, read_document
 from specpilot.export.excel import export_bytes
 from specpilot.export.json_exporter import export_json_files
-from specpilot.pipeline.runner import ALL_STAGES, STAGE1_STAGES, run_pipeline
+from specpilot.llm import batching
+from specpilot.llm.client import LLMError
+from specpilot.pipeline.runner import ALL_STAGES, STAGE1_STAGES, refresh_codemap_summaries, run_pipeline, verify_one
+from specpilot.verification.fix import suggest_fix
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +44,12 @@ NOT_VERIFIED = "미판정"
 async def _lifespan(_: FastAPI):
     init_db()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    session = get_session()
+    try:
+        if n := repo.mark_interrupted(session):   # 서버가 꺼질 때 돌던 분석은 멈췄다
+            log.warning("서버 시작: 멈춘 분석 %d개를 오류로 표시", n)
+    finally:
+        session.close()
     yield
 
 
@@ -52,6 +67,21 @@ class RunRequest(BaseModel):
     stages: list[str] = list(ALL_STAGES)
     scope_paths: list[str] | None = None
     parallel: int = DEFAULT_PARALLEL      # 동시에 처리할 요구사항 수
+    batch: bool = False                   # 반값 분석 (Message Batches API, 단가 50%, 단계마다 보통 수 분~1시간)
+
+
+class VerifyManyRequest(BaseModel):
+    ids: list[str]
+    batch: bool = True                    # 지금은 반값만 (바로 판정은 화면이 요구사항마다 /verify 를 부른다)
+
+
+class FileEdit(BaseModel):
+    file: str        # 코드 폴더 기준 경로 (/source 의 file 과 같다)
+    content: str     # 파일 전체 내용
+
+
+class SaveFilesRequest(BaseModel):
+    files: list[FileEdit]
 
 
 # ---------------------------------------------------------------- helpers
@@ -76,7 +106,39 @@ def _project_view(project, session) -> dict:
     }
 
 
-def _run_project(project_id: int, stages: list[str], scope_paths: list[str] | None, parallel: int = DEFAULT_PARALLEL) -> None:
+class _Progress:
+    """실행 중 진행 상태를 프로젝트에 적는다. 반값 분석은 배치 대기 스레드에서도 부르므로 잠그고, 쓸 때마다 세션을 새로 연다."""
+
+    def __init__(self, project_id: int, run: dict):
+        self.project_id = project_id
+        self.state: dict = {"run": run}
+        self.lock = threading.Lock()
+        self.last_write = 0.0
+
+    def _write(self, force: bool = True) -> None:
+        if not force and time.monotonic() - self.last_write < 1.0:
+            return   # 배치 상태는 자주 바뀌므로 1초에 한 번만
+        self.last_write = time.monotonic()
+        s = get_session()
+        try:
+            repo.set_status(s, self.project_id, "running", progress=dict(self.state))
+        finally:
+            s.close()
+
+    def stage(self, stage: str, done: int, total: int, message: str) -> None:
+        with self.lock:
+            self.state.update(stage=stage, done=done, total=total, message=message)
+            self._write()
+
+    def batch(self, st: batching.BatchStatus) -> None:
+        with self.lock:
+            self.state["batch"] = {"round": st.round, "waiting": st.waiting, "stages": st.stages,
+                                   "since": st.since, "reused": st.reused}
+            self._write(force=st.waiting == 0)
+
+
+def _run_project(project_id: int, stages: list[str], scope_paths: list[str] | None, parallel: int = DEFAULT_PARALLEL,
+                 batch: bool = False) -> None:
     """백그라운드 작업. 자기 DB 세션을 따로 연다."""
     session = get_session()
     try:
@@ -86,9 +148,10 @@ def _run_project(project_id: int, stages: list[str], scope_paths: list[str] | No
         scope = scope_paths if scope_paths is not None else (project.scope_paths or [])
         existing = repo.load_result(session, project_id)
         spec_text = read_document(project.spec_path) if "extract" in stages else None
+        tracker = _Progress(project_id, {"stages": stages, "batch": batch})
 
         def progress(stage: str, done: int, total: int, message: str) -> None:
-            repo.set_status(session, project_id, "running", progress={"stage": stage, "done": done, "total": total, "message": message})
+            tracker.stage(stage, done, total, message)
 
         def stage_done(stage: str, partial) -> None:
             # 단계마다 저장해서 화면이 끝난 단계의 결과부터 보여 준다.
@@ -107,12 +170,109 @@ def _run_project(project_id: int, stages: list[str], scope_paths: list[str] | No
             parallel=parallel,
             source_document=Path(project.spec_path).name,
             on_stage_done=stage_done,
+            batch=batch,
+            batch_store=repo.DbBatchStore(get_session, project_id) if batch else None,
+            on_batch_status=tracker.batch if batch else None,
         )
         repo.save_result(session, project_id, result)
+        if "verify" in stages:
+            repo.clear_stale(session, project_id)   # 모든 요구사항을 지금 코드로 다시 판정했다
         repo.set_status(session, project_id, "done", progress={"stage": "done", "done": 1, "total": 1, "message": "완료"})
     except Exception as err:  # noqa: BLE001 - 어떤 에러든 화면에 보여줘야 한다
         log.exception("파이프라인 실패 (project %s)", project_id)
         repo.set_status(session, project_id, "error", error=f"{type(err).__name__}: {err}")
+    finally:
+        session.close()
+
+
+def _requirement_rows(project, result, only: str | None = None) -> list[dict]:
+    """요구사항 화면용 행 (/requirements). only 를 주면 그 요구사항 하나만."""
+    statuses = {s.requirement_id: s for s in result.requirement_statuses()}
+    # 판정 때 고른 화면·코드에 이름을 붙이려고 코드 지도를 읽는다 (LLM 없음). 고른 기록이 없으면 건너뛴다.
+    cm = try_load_codemap(project.code_root, project.scope_paths or None) if result.code_selection else None
+    by_item = {v.checklist_item_id: v for v in result.verifications}
+    rows = []
+    for r in result.requirements:
+        if only is not None and r.id != only:
+            continue
+        s = statuses[r.id]
+        rows.append({
+            **r.model_dump(),
+            "status": s.status.value if s.item_count else NOT_VERIFIED,   # 판정을 안 돌린 요구사항
+            "counts": s.counts,
+            "checklist": [
+                {**it.model_dump(mode="json"),
+                 "verification": by_item[it.id].model_dump(mode="json") if it.id in by_item else None}
+                for it in result.items_of(r.id)
+            ],
+            "code_selection": describe_selection(cm, result.code_selection.get(r.id)),
+        })
+    return rows
+
+
+def _usage_view(usages) -> dict:
+    """화면에 보여 줄 호출 요약: 모델(마지막 호출), 호출 수, 걸린 시간 합, 비용 합."""
+    real = [u for u in usages if not u.from_cache]
+    return {
+        "model": real[-1].model if real else "",
+        "calls": len(real),
+        "seconds": round(sum(u.seconds for u in real), 1),
+        "cost_usd": round(sum(u.cost_usd for u in real), 4),
+    }
+
+
+def _not_running(project) -> None:
+    if project.status == "running":
+        raise HTTPException(409, "분석이 실행 중이에요. 끝난 뒤 다시 해 주세요")
+
+
+def _managed_code_dir(project) -> Path:
+    """zip 으로 올려 서버가 관리하는 코드 폴더. 서버 경로(code_path)로 만든 프로젝트는 그 폴더를 고치지 않는다."""
+    code = DATA_DIR / "projects" / str(project.id) / "code"
+    if not project.code_root or Path(project.code_root).resolve() != code.resolve():
+        raise HTTPException(400, "서버 경로로 만든 프로젝트는 코드를 바꿀 수 없어요. 코드 zip 으로 만든 프로젝트만 돼요")
+    return code
+
+
+def _version_dir(project, version: int) -> Path:
+    return DATA_DIR / "projects" / str(project.id) / "versions" / f"v{version}"
+
+
+def _new_code_version(session, project, *, source: str, changes: list[dict], apply) -> dict:
+    """새 코드 버전을 만든다: 지금 코드를 이전 버전으로 보관 → apply() 로 코드를 바꿈 → 영향받는 요구사항 기록 → 새 버전 보관."""
+    code = Path(project.code_root)
+    scope = project.scope_paths or None
+    versions.snapshot(code, _version_dir(project, repo.current_code_version(session, project.id)))
+    nodes_before = versions.code_nodes(code, scope)
+    apply()
+    result = repo.load_result(session, project.id)
+    affected = versions.affected_requirements(result, {c["file"] for c in changes})
+    # 새 파일·함수가 생겼으면, 판정 때 그 코드를 못 본 미구현 후보도 다시 볼 만하다고 안내한다 (자동으로 판정하지는 않는다)
+    new_code = versions.new_code_files(nodes_before, versions.code_nodes(code, scope), changes)
+    maybe = [rid for rid in versions.unimplemented_candidates(result) if rid not in affected] if new_code else []
+    row = repo.add_code_version(session, project.id, source=source, files=changes, affected=affected,
+                                unchanged_count=len(result.requirements) - len(affected), new_code=new_code, maybe=maybe)
+    versions.snapshot(code, _version_dir(project, row.version))
+    return _changes_view(session, project.id, row)
+
+
+def _changes_view(session, project_id: int, row) -> dict:
+    """CodeChanges: 최신 버전의 차이 + 버전이 여러 번 바뀌어도 쌓인 다시 판정 필요 목록 + 1개당 예상 시간·비용."""
+    return {**repo.code_version_view(row), "stale": repo.stale_requirements(session, project_id),
+            "estimate": repo.rejudge_estimate(session, project_id)}
+
+
+def _refresh_summaries(project_id: int) -> None:
+    """백그라운드: 바뀐 코드의 요약을 새로 만든다. 다시 판정은 이걸 기다리지 않고 예전 요약으로 화면을 고른다."""
+    session = get_session()
+    try:
+        project = repo.get_project(session, project_id)
+        if project is None:
+            return
+        usages = refresh_codemap_summaries(project.code_root, project.scope_paths or None)
+        repo.add_llm_calls(session, project_id, usages)
+    except Exception:  # noqa: BLE001 - 요약 갱신 실패는 다음 판정·전체 분석 때 다시 만들므로 기록만 한다
+        log.exception("코드 지도 요약 갱신 실패 (project %s)", project_id)
     finally:
         session.close()
 
@@ -264,11 +424,81 @@ def run_project(project_id: int, body: RunRequest, background: BackgroundTasks, 
             raise HTTPException(400, "요구사항이 없습니다. 요구사항 분석을 먼저 실행하세요")
         if "checklist" not in body.stages and {"verify", "tests"} & set(body.stages) and not counts["checklist"]:
             raise HTTPException(400, "요구사항 분석(체크리스트)이 아직 없습니다. 요구사항 분석을 먼저 실행하세요")
-        repo.set_status(session, project_id, "running", progress={"stage": body.stages[0], "done": 0, "total": 0, "message": "대기"})
+        repo.set_status(session, project_id, "running", progress={
+            "stage": body.stages[0], "done": 0, "total": 0, "message": "대기", "run": {"stages": body.stages, "batch": body.batch}})
     finally:
         session.close()
-    background.add_task(_run_project, project_id, body.stages, body.scope_paths, body.parallel)
-    return {"id": project_id, "status": "running", "stages": body.stages}
+    background.add_task(_run_project, project_id, body.stages, body.scope_paths, body.parallel, body.batch)
+    return {"id": project_id, "status": "running", "stages": body.stages, "batch": body.batch}
+
+
+@app.get("/projects/{project_id}/estimates")
+def run_estimates(project_id: int, current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """실행 버튼마다 예상 비용(정가 USD). 반값 분석은 대략 이것의 절반. 기록이 없어 어림할 수 없으면 null."""
+    session = get_session()
+    try:
+        _project_or_404(session, project_id, current_user_id)
+        return repo.run_estimates(session, project_id)
+    finally:
+        session.close()
+
+
+def _verify_many(project_id: int, ids: list[str]) -> None:
+    """백그라운드: 고른 요구사항들을 반값으로 다시 판정한다. 끝난 요구사항부터 저장한다."""
+    session = get_session()
+    tracker = _Progress(project_id, {"stages": ["rejudge"], "batch": True, "ids": ids})
+    try:
+        project = repo.get_project(session, project_id)
+        result = repo.load_result(session, project_id)
+        tracker.stage("rejudge", 0, len(ids), "배치로 보낼 요청을 모으는 중")
+        collector = batching.BatchCollector(store=repo.DbBatchStore(get_session, project_id), on_status=tracker.batch)
+
+        def one(rid: str):
+            own = copy.deepcopy(result)   # verify_one 은 결과를 고치므로 요구사항마다 따로
+            return rid, own, verify_one(own, rid, project.code_root, project.scope_paths or None)
+
+        failed: list[str] = []
+        with collector.active(), ThreadPoolExecutor(max_workers=max(1, len(ids))) as pool:
+            futures = [batching.submit_with_context(pool, one, rid) for rid in ids]
+            for n, fut in enumerate(as_completed(futures), start=1):
+                try:
+                    rid, own, usages = fut.result()
+                except Exception as err:  # noqa: BLE001 - 하나가 실패해도 나머지는 저장한다
+                    log.exception("반값 다시 판정 실패")
+                    failed.append(str(err)[:200])
+                    continue
+                repo.save_requirement_verification(session, project_id, own, rid, usages)
+                repo.mark_rejudged(session, project_id, rid)
+                tracker.stage("rejudge", n, len(ids), f"{rid} 판정 완료")
+        if failed:
+            repo.set_status(session, project_id, "error", error=f"{len(failed)}개를 판정하지 못했어요: {failed[0]}")
+        else:
+            repo.set_status(session, project_id, "done", progress={"stage": "done", "done": 1, "total": 1, "message": "완료"})
+    except Exception as err:  # noqa: BLE001
+        log.exception("반값 다시 판정 실패 (project %s)", project_id)
+        repo.set_status(session, project_id, "error", error=f"{type(err).__name__}: {err}")
+    finally:
+        session.close()
+
+
+@app.post("/projects/{project_id}/requirements/verify-many", status_code=202)
+def verify_many(project_id: int, body: VerifyManyRequest, background: BackgroundTasks,
+                current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """고른 요구사항들을 반값으로 다시 판정한다 (백그라운드). 진행은 /projects/{id} 의 progress 로 본다."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        _not_running(project)
+        known = {r.id for r in repo.load_result(session, project_id).requirements}
+        ids = list(dict.fromkeys(i for i in body.ids if i in known))
+        if not ids:
+            raise HTTPException(400, "다시 판정할 요구사항이 없어요")
+        repo.set_status(session, project_id, "running", progress={
+            "stage": "rejudge", "done": 0, "total": len(ids), "message": "대기", "run": {"stages": ["rejudge"], "batch": True, "ids": ids}})
+    finally:
+        session.close()
+    background.add_task(_verify_many, project_id, ids)
+    return {"id": project_id, "status": "running", "ids": ids}
 
 
 @app.get("/projects/{project_id}/requirements")
@@ -277,25 +507,7 @@ def list_requirements(project_id: int, current_user_id: int = Depends(get_curren
     session = get_session()
     try:
         project = _project_or_404(session, project_id, current_user_id)
-        result = repo.load_result(session, project_id)
-        statuses = {s.requirement_id: s for s in result.requirement_statuses()}
-        # 판정 때 고른 화면·코드에 이름을 붙이려고 코드 지도를 읽는다 (LLM 없음). 고른 기록이 없으면 건너뛴다.
-        cm = try_load_codemap(project.code_root, project.scope_paths or None) if result.code_selection else None
-        by_item = {v.checklist_item_id: v for v in result.verifications}
-        rows = []
-        for r in result.requirements:
-            s = statuses[r.id]
-            rows.append({
-                **r.model_dump(),
-                "status": s.status.value if s.item_count else NOT_VERIFIED,   # 판정을 안 돌린 요구사항
-                "counts": s.counts,
-                "checklist": [
-                    {**it.model_dump(mode="json"),
-                     "verification": by_item[it.id].model_dump(mode="json") if it.id in by_item else None}
-                    for it in result.items_of(r.id)
-                ],
-                "code_selection": describe_selection(cm, result.code_selection.get(r.id)),
-            })
+        rows = _requirement_rows(project, repo.load_result(session, project_id))
         summary = {"total": len(rows)}
         for row in rows:
             summary[row["status"]] = summary.get(row["status"], 0) + 1
@@ -366,6 +578,171 @@ def get_source(project_id: int, file: str, start: int = 1, end: int | None = Non
             "file": file, "start_line": start, "end_line": end, "total_lines": code.line_count,
             "lines": [{"line": n, "text": code.lines[n - 1]} for n in range(start, end + 1)],
         }
+    finally:
+        session.close()
+
+
+# ---------------------------------------------------------------- 코드 버전 · 고른 요구사항만 다시 판정 · AI 추천
+@app.post("/projects/{project_id}/code")
+async def upload_code_version(project_id: int, background: BackgroundTasks,
+                              code_zip: UploadFile = File(..., description="새 소스코드 zip"),
+                              current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """코드를 다시 올린다. 이전 코드와 비교해 바뀐 파일과 그 파일을 판정에 쓴 요구사항을 돌려준다 (LLM 없음)."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        _not_running(project)
+        code = _managed_code_dir(project)
+        project_dir = code.parent
+        with tempfile.TemporaryDirectory(prefix="upload-", dir=project_dir) as tmp:   # 같은 디스크라 옮기기가 빠르다
+            zip_path = Path(tmp) / "code.zip"
+            zip_path.write_bytes(await code_zip.read())
+            new_root = Path(tmp) / "code"
+            try:
+                versions.safe_extract(zip_path, new_root)
+            except zipfile.BadZipFile as err:
+                raise HTTPException(400, "zip 파일을 열 수 없어요") from err
+            except ValueError as err:
+                raise HTTPException(400, str(err)) from err
+            new_root = versions.match_layout(code, new_root)   # 폴더째 압축했는지에 따라 맨 위 폴더가 하나 더 있을 수 있다
+            changes = versions.diff_files(versions.read_code(code), versions.read_code(new_root))
+            if not changes:
+                raise HTTPException(400, "이전 코드와 달라진 코드 파일이 없어요")
+
+            def apply() -> None:
+                shutil.rmtree(code)
+                shutil.move(str(new_root), str(code))
+                shutil.copyfile(zip_path, project_dir / "code.zip")
+
+            view = _new_code_version(session, project, source="upload", changes=changes, apply=apply)
+        background.add_task(_refresh_summaries, project_id)
+        return view
+    finally:
+        session.close()
+
+
+@app.put("/projects/{project_id}/code/files")
+def save_code_files(project_id: int, body: SaveFilesRequest, background: BackgroundTasks,
+                    current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """코드 검토 탭에서 고친 파일을 저장한다. 다시 올린 것과 똑같이 새 코드 버전이 생긴다. 있는 파일만 고칠 수 있다."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        _not_running(project)
+        code = _managed_code_dir(project)
+        current = versions.read_code(code)
+        unknown = [f.file for f in body.files if f.file not in current]
+        if unknown:
+            raise HTTPException(400, f"코드 파일이 아니에요: {', '.join(unknown)}")
+        edits = {f.file: f.content for f in body.files}
+        changes = versions.diff_files({p: current[p] for p in edits}, {p: c.splitlines() for p, c in edits.items()})
+        if not changes:
+            raise HTTPException(400, "바뀐 내용이 없어요")
+
+        def apply() -> None:
+            for c in changes:
+                versions.write_file(code, c["file"], edits[c["file"]])
+
+        view = _new_code_version(session, project, source="editor", changes=changes, apply=apply)
+        background.add_task(_refresh_summaries, project_id)
+        return view
+    finally:
+        session.close()
+
+
+@app.get("/projects/{project_id}/code/download")
+def download_code(project_id: int, changed_only: bool = False, current_user_id: int = Depends(get_current_user_id)) -> Response:
+    """지금 서버에 있는 코드를 zip 으로 내려받는다. 코드 검토 탭에서 고친 내용을 내 PC 로 가져갈 때 쓴다.
+
+    changed_only: 마지막으로 올린 코드(다시 올린 적이 없으면 처음 올린 코드)와 비교해 바뀌었거나 새로 생긴 파일만.
+    지워진 파일은 zip 에 넣을 수 없으니 안내 파일에 적는다.
+    """
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        code = _managed_code_dir(project)
+        version = repo.current_code_version(session, project_id)
+        if not changed_only:
+            data = versions.zip_files(code)
+            name = f"specpilot_{project_id}_v{version}_code.zip"
+        else:
+            base_version = repo.last_upload_version(session, project_id)
+            base = _version_dir(project, base_version)
+            changed, deleted = versions.changed_since(base, code) if base.exists() else ([], [])
+            if not changed and not deleted:
+                raise HTTPException(400, f"v{base_version}(마지막으로 올린 코드) 이후 바뀐 파일이 없어요")
+            note = (f"v{base_version}(마지막으로 올린 코드) → v{version} 에서 바뀐 파일 {len(changed)}개입니다.\n"
+                    "프로젝트 폴더에 풀어서 덮어쓰면 됩니다.\n")
+            if deleted:
+                note += "\n아래 파일은 지워졌습니다. 직접 지워 주세요:\n" + "".join(f"  {f}\n" for f in deleted)
+            data = versions.zip_files(code, changed, note)
+            name = f"specpilot_{project_id}_v{base_version}-v{version}_changed.zip"
+        return Response(content=data, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    finally:
+        session.close()
+
+
+@app.get("/projects/{project_id}/code/changes")
+def code_changes(project_id: int, current_user_id: int = Depends(get_current_user_id)) -> dict | None:
+    """최신 코드 버전과 그 직전 버전의 차이. 코드를 한 번만 올렸으면 null."""
+    session = get_session()
+    try:
+        _project_or_404(session, project_id, current_user_id)
+        row = repo.latest_code_version(session, project_id)
+        return _changes_view(session, project_id, row) if row else None
+    finally:
+        session.close()
+
+
+@app.post("/projects/{project_id}/requirements/{req_id}/verify")
+def verify_requirement_now(project_id: int, req_id: str, current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """요구사항 하나만 지금 코드로 다시 판정한다 (동기, 보통 수십 초). 다른 요구사항의 판정은 그대로 둔다."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        _not_running(project)
+        result = repo.load_result(session, project_id)
+        before = next((s for s in result.requirement_statuses() if s.requirement_id == req_id), None)
+        if before is None:
+            raise HTTPException(404, f"요구사항이 없습니다: {req_id}")
+        previous = before.status.value if before.item_count else NOT_VERIFIED
+        try:
+            usages = verify_one(result, req_id, project.code_root, project.scope_paths or None)
+        except (ValueError, UnsupportedProjectError) as err:
+            raise HTTPException(400, str(err)) from err
+        except LLMError as err:
+            raise HTTPException(502, f"판정 중 LLM 오류: {err}") from err
+        repo.save_requirement_verification(session, project_id, result, req_id, usages)
+        repo.mark_rejudged(session, project_id, req_id)
+        return {"requirement": _requirement_rows(project, result, only=req_id)[0], "previous_status": previous,
+                "usage": _usage_view(usages)}
+    finally:
+        session.close()
+
+
+@app.post("/projects/{project_id}/requirements/{req_id}/suggest-fix")
+def suggest_fix_now(project_id: int, req_id: str, current_user_id: int = Depends(get_current_user_id)) -> dict:
+    """틀린 요구사항을 고치는 코드 추천 (LLM 1번). 코드는 바꾸지 않는다 — 적용은 화면에서 한다."""
+    session = get_session()
+    try:
+        project = _project_or_404(session, project_id, current_user_id)
+        result = repo.load_result(session, project_id)
+        req = next((r for r in result.requirements if r.id == req_id), None)
+        if req is None:
+            raise HTTPException(404, f"요구사항이 없습니다: {req_id}")
+        files = {f.path: f for f in load_repo(project.code_root)}
+        try:
+            data, usage = suggest_fix(req, result.items_of(req_id), result.verifications_of(req_id),
+                                      result.shown_code.get(req_id, []), files)
+        except ValueError as err:
+            raise HTTPException(400, str(err)) from err
+        except LLMError as err:
+            if getattr(err, "usage", None) is not None:
+                repo.add_llm_calls(session, project_id, [err.usage])
+            raise HTTPException(502, f"추천 중 LLM 오류: {err}") from err
+        repo.add_llm_calls(session, project_id, [usage])
+        return {**data, "usage": _usage_view([usage])}
     finally:
         session.close()
 

@@ -51,6 +51,7 @@ def verify_items(
     batch_size: int = VERIFY_BATCH_SIZE,
     screens: list[str] | None = None,
     related: list[dict] | None = None,
+    share_code: bool = False,
 ) -> tuple[list[VerificationOutcome], list[UsageRecord]]:
     """요구사항 하나의 항목들을 batch_size 개씩 묶어 판정한다. 결과는 items 순서대로.
 
@@ -59,6 +60,8 @@ def verify_items(
         (예: 원문에 다른 화면 이름이 섞인 요구사항). 판정자가 원문과 코드를 보고 후보 중에서 정한다.
     related: 같은 기획서의 관련 요구사항 (verification.related.find_related). related_requirements 로 보낸다.
         금지문의 범위(누구에게·어느 화면에)를 해석할 때 쓰는 참고이고, 판정 대상이 아니다.
+    share_code: 다른 요구사항도 똑같은 코드 블록을 보낸다 (runner 가 묶어 돌린다). 그러면 코드 블록까지 캐시해
+        다음 요구사항은 코드를 입력 단가의 10% 로 읽는다. 보내는 내용은 같아서 판정은 바뀌지 않는다.
     """
     if not items:
         return [], []
@@ -80,7 +83,7 @@ def verify_items(
     batch_size = max(1, batch_size)
     # 캐시는 같은 코드 블록을 두 번 이상 보낼 때만 이득이다 (저장 1.25배, 재사용 0.1배).
     # 호출이 한 번뿐이면 저장 요금만 더 내므로 끈다.
-    cache_until_block = 1 if len(items) > batch_size else 0
+    cache_until_block = 1 if share_code or len(items) > batch_size else 0
     outcomes: list[VerificationOutcome] = []
     usages: list[UsageRecord] = []
     for start in range(0, len(items), batch_size):

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from concurrent.futures import ThreadPoolExecutor
 
+from specpilot.llm import batching
 from specpilot.config import DEFAULT_PARALLEL
 from specpilot.llm.client import call_llm, call_llm_batch
 from specpilot.llm.usage import UsageRecord
@@ -156,6 +157,12 @@ def extract_requirements(
             RequirementDraftList,
         )
         outputs = [([draft_to_requirement(d, source_document) for d in r.requirements], u) for r, u in answers]
+    elif batching.current() is not None:
+        # 반값 분석: 조각을 한꺼번에 맡겨 배치 하나로 보낸다 (캐시 준비용 첫 호출 없이)
+        with ThreadPoolExecutor(max_workers=total) as pool:
+            futures = [batching.submit_with_context(pool, _extract_part, i, total, part, source_document)
+                       for i, part in enumerate(parts, start=1)]
+            outputs = [f.result() for f in futures]
     elif parallel > 1 and total > 1:
         # 첫 조각을 먼저 끝내 system 프롬프트 캐시를 만든 뒤 나머지를 병렬로 (runner._map_requirements 의 warm_first 참고)
         outputs = [_extract_part(1, total, parts[0], source_document)]

@@ -1,4 +1,4 @@
-"""[실험] 추출 결과만으로 체크리스트를 만든다 (LLM 없음, 0원).
+"""2단계: 추출된 요구사항 -> 체크리스트 (AI 없이 프로그램으로, 0원).
 
 추출 단계가 이미 요구사항을 칸별로 나눠 둔다 (action, expected_result, business_rules[], exception_cases[]).
 그래서 체크리스트는 그 칸의 문장을 항목으로 옮기고, 겹치는 것만 정리하면 된다.
@@ -19,18 +19,18 @@
      - 문구 없이 "에러 메시지를 표시한다" 라고만 쓴 항목이 있으면 새 항목 대신 그 항목 뒤에 문구를 붙인다
      - 같은 기획서 행에서 나뉜 요구사항(3-1, 3-2, 3-3)은 함께 보고, 오류를 다루는 요구사항에 붙인다
 
-사용 (ai-backend 폴더에서):
-  .venv/bin/python experiments/qwen_extract/rule_checklist.py \\
-      --result experiments/qwen_extract/output/qwen3.8-27b_split/result.json
-  -> 같은 폴더에 result_rule_checklist.json (requirements + checklist + _experiment_rule)
+AI(Sonnet) 체크리스트 대신 이것을 쓴다 (팀 결정, 2026-11-13 회의). 같은 Claude 요구사항 113개로 판정 정답지 19/19
+(Sonnet 체크리스트 18/19), 추출 값 정답지 51/51 로 같거나 나았고, 체크리스트 비용 약 $0.90 이 0 이 된다.
+예전 방식은 SPECPILOT_CHECKLIST_MODE=ai 로 쓸 수 있다 (requirements/checklist.py).
 """
+
 from __future__ import annotations
 
-import argparse
 import json
 import re
 from difflib import SequenceMatcher
-from pathlib import Path
+
+from specpilot.schemas import ChecklistItem, Requirement
 
 PRIORITY = {"ERROR": 0, "LOGIC": 1, "DATA": 1, "API": 2}
 
@@ -201,22 +201,10 @@ def build(result: dict) -> tuple[list[dict], dict]:
     return checklist, log
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--result", required=True, help="추출 결과 result.json")
-    p.add_argument("--out", default="", help="기본: 같은 폴더의 result_rule_checklist.json")
-    args = p.parse_args()
-    src = Path(args.result)
-    result = json.loads(src.read_text(encoding="utf-8"))
-    checklist, log = build(result)
-    out = Path(args.out) if args.out else src.with_name("result_rule_checklist.json")
-    exp = {"method": "rule (LLM 없음)", "source": str(src), "requirements": len(result["requirements"]),
-           "items": len(checklist), "dropped": len(log["dropped"]), "added": len(log["added"]), "cost_usd": 0}
-    out.write_text(json.dumps({"requirements": result["requirements"], "checklist": checklist,
-                               "_experiment": result.get("_experiment", {}), "_experiment_rule": {**exp, **log}},
-                              ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"{out}  요구사항 {exp['requirements']}개 -> 항목 {exp['items']}개 (중복 제거 {exp['dropped']}, 문구 보충 {exp['added']})")
-
-
-if __name__ == "__main__":
-    main()
+def make_rule_checklist(reqs: list[Requirement]) -> tuple[list[ChecklistItem], dict]:
+    """요구사항 전체 -> 체크리스트. 같은 기획서 행에서 나뉜 요구사항을 함께 보므로 요구사항 하나씩이 아니라 한꺼번에 만든다.
+    두 번째 값: 지운 항목(dropped)·보충한 문구(added) 기록."""
+    raw, log = build({"requirements": [r.model_dump(mode="json") for r in reqs]})
+    items = [ChecklistItem(id=c["id"], requirement_id=c["requirement_id"], category=c["category"],
+                           description=c["description"], keywords=[]) for c in raw]
+    return items, log

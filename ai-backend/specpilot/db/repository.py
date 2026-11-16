@@ -1,10 +1,22 @@
 """DB 읽기/쓰기 함수 모음. API 와 파이프라인은 이 함수들만 쓴다."""
 from __future__ import annotations
 
-from sqlalchemy import delete, func, select
+from datetime import timedelta, timezone
+
+from sqlalchemy import case, delete, func, select, true
 from sqlalchemy.orm import Session
 
-from specpilot.db.models import ChecklistItemRow, LLMCallRow, Project, RequirementRow, TestCaseRow, VerificationRow
+from specpilot.db.models import (
+    ChecklistItemRow,
+    CodeVersionRow,
+    LLMBatchRow,
+    LLMCallRow,
+    Project,
+    RequirementRow,
+    TestCaseRow,
+    VerificationRow,
+)
+from specpilot.llm.usage import UsageRecord
 from specpilot.pipeline.runner import RunResult
 from specpilot.schemas import ChecklistItem, Requirement, TestCase, Verification
 
@@ -43,7 +55,7 @@ def update_project(session: Session, project_id: int, name: str) -> Project | No
 
 
 def delete_project(session: Session, project_id: int) -> None:
-    for table in (RequirementRow, ChecklistItemRow, VerificationRow, TestCaseRow, LLMCallRow):
+    for table in (RequirementRow, ChecklistItemRow, VerificationRow, TestCaseRow, LLMCallRow, CodeVersionRow, LLMBatchRow):
         session.execute(delete(table).where(table.project_id == project_id))
     session.execute(delete(Project).where(Project.id == project_id))
     session.commit()
@@ -60,9 +72,121 @@ def set_status(session: Session, project_id: int, status: str, *, progress: dict
     session.commit()
 
 
+def mark_interrupted(session: Session) -> int:
+    """서버가 다시 켜질 때: 실행 중이던 분석은 멈춘 것이다. 오류로 바꾸고, 반값 분석이었으면 이어서 돌릴 수 있게 남긴다."""
+    n = 0
+    for p in session.scalars(select(Project).where(Project.status == "running")):
+        run = (p.progress or {}).get("run") or {}
+        p.status = "error"
+        p.error = ("서버가 다시 시작돼 반값 분석이 멈췄어요. [이어서 실행]을 누르면 이미 보낸 배치의 결과를 다시 써요 (비용을 두 번 내지 않아요)."
+                   if run.get("batch") else "서버가 다시 시작돼 분석이 멈췄어요. 다시 실행해 주세요.")
+        p.progress = {**(p.progress or {}), "interrupted": True}
+        n += 1
+    session.commit()
+    return n
+
+
+class DbBatchStore:
+    """반값 분석이 보낸 배치를 DB 에 남긴다 (llm/batching.BatchStore). 여러 스레드에서 부르므로 호출마다 세션을 새로 연다."""
+
+    def __init__(self, session_factory, project_id: int):
+        self.session_factory = session_factory
+        self.project_id = project_id
+
+    def find(self, key: str) -> str | None:
+        session = self.session_factory()
+        try:
+            rows = session.scalars(select(LLMBatchRow).where(LLMBatchRow.project_id == self.project_id)
+                                   .order_by(LLMBatchRow.id.desc())).all()
+            return next((r.batch_id for r in rows if key in (r.keys or [])), None)
+        finally:
+            session.close()
+
+    def add(self, batch_id: str, stage: str, keys: list[str]) -> None:
+        session = self.session_factory()
+        try:
+            session.add(LLMBatchRow(project_id=self.project_id, batch_id=batch_id, stage=stage[:200], keys=keys))
+            session.commit()
+        finally:
+            session.close()
+
+    def ended(self, batch_id: str) -> None:
+        session = self.session_factory()
+        try:
+            for r in session.scalars(select(LLMBatchRow).where(LLMBatchRow.batch_id == batch_id)):
+                r.ended = True
+            session.commit()
+        finally:
+            session.close()
+
+
+PER_REQUIREMENT_STAGES = {
+    "requirements": ["make_checklist"],   # 체크리스트를 프로그램으로 만들면(CHECKLIST_MODE=rule) 빠진다 (run_estimates)
+    "verify": ["select_screens", "select_components", "verify"],
+    "tests": ["gen_tests"],
+}
+
+
+def run_estimates(session: Session, project_id: int) -> dict:
+    """실행 버튼마다 예상 비용 (정가, USD). 반값이면 이것의 절반쯤. 지금까지의 호출 기록으로 어림한다.
+
+    호출 1번의 평균 비용(이 프로젝트, 없으면 모든 프로젝트) x 요구사항 수. 추출은 지난번 추출 호출 수를 쓴다.
+    기록이 없어 어림할 수 없으면 None.
+    """
+    def avg_cost(stage: str) -> float | None:
+        # 평균 토큰 수 x 지금 그 단계에 설정된 모델의 단가 (예전 기록이 다른 모델·반값이었어도 지금 정가로 어림한다)
+        from specpilot.config import STAGE_CONFIG
+        cols = (func.avg(LLMCallRow.input_tokens), func.avg(LLMCallRow.output_tokens),
+                func.avg(LLMCallRow.cache_read_tokens), func.avg(LLMCallRow.cache_write_tokens))
+        for scope in (LLMCallRow.project_id == project_id, true()):
+            row = session.execute(select(func.count(), *cols).where(LLMCallRow.stage == stage, scope)).one()
+            if row[0]:
+                return UsageRecord(stage=stage, model=STAGE_CONFIG[stage].model, input_tokens=int(row[1]), output_tokens=int(row[2]),
+                                   cache_read_tokens=int(row[3]), cache_write_tokens=int(row[4])).cost_usd
+        return None
+
+    n_req = session.scalar(select(func.count()).select_from(RequirementRow).where(RequirementRow.project_id == project_id)) or 0
+    out: dict[str, float | None] = {}
+    from specpilot.config import CHECKLIST_MODE
+    for key, stages in PER_REQUIREMENT_STAGES.items():
+        if key == "requirements" and CHECKLIST_MODE == "rule":
+            stages = []   # 체크리스트는 0원. 요구사항 분석 비용 = 추출만
+        costs = [avg_cost(s) for s in stages]
+        out[key] = round(sum(costs) * n_req, 4) if n_req and None not in costs else None
+
+    # 추출: 지난번 추출 때의 호출 수 x 평균. 체크리스트는 위에서 요구사항 수로 어림
+    last = session.scalar(select(func.max(LLMCallRow.created_at)).where(
+        LLMCallRow.project_id == project_id, LLMCallRow.stage == "extract_requirements"))
+    extract = None
+    if last is not None:
+        n = session.scalar(select(func.count()).select_from(LLMCallRow).where(
+            LLMCallRow.project_id == project_id, LLMCallRow.stage == "extract_requirements",
+            LLMCallRow.created_at >= last - timedelta(minutes=30)))
+        c = avg_cost("extract_requirements")
+        extract = round(n * c, 4) if c is not None else None
+    else:
+        # 이 프로젝트의 추출 기록이 없으면 모든 프로젝트의 추출 1번(호출 수 평균 x 호출 1번 평균)
+        calls, projects = session.execute(select(func.count(), func.count(func.distinct(LLMCallRow.project_id)))
+                                          .where(LLMCallRow.stage == "extract_requirements")).one()
+        c = avg_cost("extract_requirements")
+        extract = round(calls / projects * c, 4) if projects and c is not None else None
+    if out["requirements"] is not None and extract is not None:
+        out["requirements"] = round(out["requirements"] + extract, 4)
+    elif extract is None:
+        out["requirements"] = None
+    parts = [out["requirements"], out["verify"], out["tests"]]
+    out["all"] = round(sum(parts), 4) if None not in parts else None
+    v = avg_cost("verify")
+    out["rejudge"] = round(v, 4) if v is not None else None   # 다시 판정 1개 (보통 판정 1번)
+    return out
+
+
 # ---------------------------------------------------------------- result
 def save_result(session: Session, project_id: int, result: RunResult) -> None:
     """프로젝트의 결과를 통째로 바꿔 넣는다 (단계 재실행에도 일관성 유지)."""
+    # 다시 판정 필요 표시는 결과를 다시 넣어도 남긴다 (판정 단계를 다시 돌리면 _run_project 가 clear_stale 로 지운다)
+    stale_by_req = dict(session.execute(
+        select(RequirementRow.req_id, RequirementRow.stale).where(RequirementRow.project_id == project_id)).all())
     for table in (RequirementRow, ChecklistItemRow, VerificationRow, TestCaseRow):
         session.execute(delete(table).where(table.project_id == project_id))
 
@@ -75,7 +199,7 @@ def save_result(session: Session, project_id: int, result: RunResult) -> None:
             expected_result=r.expected_result, original_text=r.original_text,
             status=status_by_req.get(r.id, ""), shown_code=result.shown_code.get(r.id, []),
             code_selection=result.code_selection.get(r.id, {}),
-            extra={k: v for k, v in data.items() if k not in core},
+            extra={k: v for k, v in data.items() if k not in core}, stale=stale_by_req.get(r.id) or [],
         ))
     for c in result.checklist:
         session.add(ChecklistItemRow(
@@ -93,15 +217,153 @@ def save_result(session: Session, project_id: int, result: RunResult) -> None:
             project_id=project_id, tc_id=t.id, req_id=t.requirement_id, title=t.title, precondition=t.precondition,
             steps=t.steps, input=t.input, expected=t.expected, note=t.note,
         ))
-    for u in result.usage.records:
+    _add_llm_calls(session, project_id, result.usage.records)
+    session.commit()
+
+
+def _add_llm_calls(session: Session, project_id: int, records: list[UsageRecord]) -> None:
+    for u in records:
         if u.from_cache:
             continue   # 응답 재사용: 실제 API 호출이 아니므로 호출 기록에 남기지 않는다
         session.add(LLMCallRow(
             project_id=project_id, stage=u.stage, model=u.model, requirement_id=u.requirement_id, input_tokens=u.input_tokens,
             output_tokens=u.output_tokens, cache_read_tokens=u.cache_read_tokens,
-            cache_write_tokens=u.cache_write_tokens, cost_usd=u.cost_usd,
+            cache_write_tokens=u.cache_write_tokens, cost_usd=u.cost_usd, seconds=u.seconds, batch=u.batch,
         ))
+
+
+def add_llm_calls(session: Session, project_id: int, records: list[UsageRecord]) -> None:
+    """파이프라인 밖에서 부른 LLM 호출(예: AI 수정 코드 추천)을 기록한다."""
+    _add_llm_calls(session, project_id, records)
     session.commit()
+
+
+def save_requirement_verification(session: Session, project_id: int, result: RunResult, req_id: str, usages: list[UsageRecord]) -> None:
+    """요구사항 하나만 다시 판정한 결과를 저장한다. 다른 요구사항·테스트 케이스는 건드리지 않는다.
+
+    result 는 pipeline.runner.verify_one 으로 그 요구사항의 판정만 바꾼 것이다.
+    """
+    item_ids = [it.id for it in result.items_of(req_id)]
+    session.execute(delete(VerificationRow).where(VerificationRow.project_id == project_id, VerificationRow.item_id.in_(item_ids)))
+    for v in result.verifications_of(req_id):
+        session.add(VerificationRow(
+            project_id=project_id, item_id=v.checklist_item_id, status=v.status.value, reason=v.reason,
+            confidence=v.confidence, evidence=[e.model_dump() for e in v.evidence],
+            grounding_problems=result.grounding_problems.get(v.checklist_item_id, []),
+        ))
+    row = session.scalar(select(RequirementRow).where(RequirementRow.project_id == project_id, RequirementRow.req_id == req_id))
+    if row is not None:
+        status = next((s.status.value for s in result.requirement_statuses() if s.requirement_id == req_id), "")
+        row.status = status
+        row.shown_code = result.shown_code.get(req_id, [])
+        row.code_selection = result.code_selection.get(req_id, {})
+        row.stale = []
+    _add_llm_calls(session, project_id, usages)
+    session.commit()
+
+
+# ---------------------------------------------------------------- code versions
+def latest_code_version(session: Session, project_id: int) -> CodeVersionRow | None:
+    return session.scalar(
+        select(CodeVersionRow).where(CodeVersionRow.project_id == project_id).order_by(CodeVersionRow.version.desc()).limit(1)
+    )
+
+
+def current_code_version(session: Session, project_id: int) -> int:
+    """지금 코드의 버전 번호. 처음 올린 코드는 1."""
+    latest = latest_code_version(session, project_id)
+    return latest.version if latest else 1
+
+
+def last_upload_version(session: Session, project_id: int) -> int:
+    """마지막으로 zip·폴더로 올린 코드의 버전 (다시 올린 적이 없으면 처음 올린 v1). 편집기 저장은 빼고 센다."""
+    row = session.scalar(select(CodeVersionRow).where(CodeVersionRow.project_id == project_id, CodeVersionRow.source == "upload")
+                         .order_by(CodeVersionRow.version.desc()).limit(1))
+    return row.version if row else 1
+
+
+def add_code_version(
+    session: Session, project_id: int, *, source: str, files: list[dict], affected: list[str], unchanged_count: int,
+    new_code: list[str] | None = None, maybe: list[str] | None = None,
+) -> CodeVersionRow:
+    """새 버전을 적고, 영향받은 요구사항(affected)과 다시 볼 만한 미구현 후보(maybe)에 다시 판정 필요 표시를 쌓는다."""
+    row = CodeVersionRow(
+        project_id=project_id, version=current_code_version(session, project_id) + 1, source=source,
+        files=files, affected=affected, rejudged=[], unchanged_count=unchanged_count, new_code=new_code or [],
+    )
+    session.add(row)
+    changed = [f["file"] for f in files]
+    marks = {rid: {"version": row.version, "files": changed, "reason": "changed"} for rid in affected}
+    for rid in maybe or []:
+        marks.setdefault(rid, {"version": row.version, "files": list(new_code or []), "reason": "new_code"})
+    if marks:
+        for req in session.scalars(select(RequirementRow).where(
+                RequirementRow.project_id == project_id, RequirementRow.req_id.in_(marks))):
+            req.stale = [*(req.stale or []), marks[req.req_id]]   # JSON 열은 새 목록을 넣어야 저장된다
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+def mark_rejudged(session: Session, project_id: int, req_id: str) -> None:
+    """최신 코드 버전에서 이 요구사항을 다시 판정했다고 적는다 (바뀐 코드에 걸린 요구사항일 때만)."""
+    latest = latest_code_version(session, project_id)
+    if latest is None or req_id not in (latest.affected or []) or req_id in (latest.rejudged or []):
+        return
+    latest.rejudged = [*(latest.rejudged or []), req_id]   # JSON 열은 새 목록을 넣어야 변경이 저장된다
+    session.commit()
+
+
+def clear_stale(session: Session, project_id: int) -> None:
+    """판정 단계를 통째로 다시 돌렸으면 모든 요구사항이 지금 코드로 판정된 것이다."""
+    for req in session.scalars(select(RequirementRow).where(RequirementRow.project_id == project_id)):
+        if req.stale:
+            req.stale = []
+    session.commit()
+
+
+def stale_requirements(session: Session, project_id: int) -> list[dict]:
+    """아직 다시 판정하지 않은 요구사항 (버전이 여러 번 바뀌어도 쌓인다). 판정에 쓴 파일이 바뀐 것을 먼저."""
+    rows = session.scalars(select(RequirementRow).where(RequirementRow.project_id == project_id).order_by(RequirementRow.id))
+    out = []
+    for r in rows:
+        if not r.stale:
+            continue
+        changed = [m for m in r.stale if m.get("reason") != "new_code"]
+        marks = changed or r.stale
+        out.append({
+            "id": r.req_id,
+            "reason": "changed" if changed else "new_code",
+            "versions": sorted({m["version"] for m in marks}),
+            "files": list(dict.fromkeys(f for m in marks for f in m.get("files", []))),
+        })
+    out.sort(key=lambda x: x["reason"] != "changed")
+    return out
+
+
+def rejudge_estimate(session: Session, project_id: int) -> dict | None:
+    """판정 호출 1번의 평균 시간·비용 (요구사항 하나를 다시 판정할 때 보통 1번). 기록이 없으면 None."""
+    where = (LLMCallRow.project_id == project_id, LLMCallRow.stage == "verify", LLMCallRow.requirement_id != "")
+    cost = session.scalar(select(func.avg(LLMCallRow.cost_usd)).where(*where))
+    if cost is None:
+        return None
+    # 예전 기록은 걸린 시간이 0 으로 남아 있어 시간은 잰 호출만 평균한다
+    seconds = session.scalar(select(func.avg(LLMCallRow.seconds)).where(*where, LLMCallRow.seconds > 0))
+    return {"seconds": round(seconds, 1) if seconds else None, "cost_usd": round(cost, 4)}
+
+
+def code_version_view(row: CodeVersionRow) -> dict:
+    created = row.created_at if row.created_at.tzinfo else row.created_at.replace(tzinfo=timezone.utc)   # SQLite 는 시간대를 버린다
+    rejudged = set(row.rejudged or [])
+    return {
+        "version": row.version,
+        "source": row.source,
+        "created_at": created.isoformat(),
+        "files": row.files or [],
+        "affected": [{"id": rid, "rejudged": rid in rejudged} for rid in row.affected or []],
+        "unchanged_count": row.unchanged_count,
+        "new_code": row.new_code or [],
+    }
 
 
 def load_result(session: Session, project_id: int) -> RunResult:
@@ -156,6 +418,7 @@ PIPELINE_STEP_OF = {
     "select_components": "verify",
     "verify": "verify",
     "gen_tests": "tests",
+    "suggest_fix": "fix",   # 코드 검토 탭의 AI 수정 코드 추천 (파이프라인 단계가 아니다)
 }
 
 
@@ -163,11 +426,13 @@ def usage_summary(session: Session, project_id: int) -> dict:
     rows = list(session.scalars(select(LLMCallRow).where(LLMCallRow.project_id == project_id)))
     by_step: dict[str, dict] = {}
     for r in rows:
-        step = by_step.setdefault(PIPELINE_STEP_OF.get(r.stage, r.stage), {"calls": 0, "cost_usd": 0.0})
+        step = by_step.setdefault(PIPELINE_STEP_OF.get(r.stage, r.stage), {"calls": 0, "cost_usd": 0.0, "seconds": 0.0})
         step["calls"] += 1
         step["cost_usd"] += r.cost_usd
+        step["seconds"] += r.seconds or 0.0
     for step in by_step.values():
         step["cost_usd"] = round(step["cost_usd"], 4)
+        step["seconds"] = round(step["seconds"], 1)
     return {
         "by_step": by_step,
         "calls": len(rows),
@@ -175,4 +440,5 @@ def usage_summary(session: Session, project_id: int) -> dict:
         "output_tokens": sum(r.output_tokens for r in rows),
         "cache_read_tokens": sum(r.cache_read_tokens for r in rows),
         "total_cost_usd": round(sum(r.cost_usd for r in rows), 4),
+        "seconds": round(sum(r.seconds or 0.0 for r in rows), 1),   # 호출 시간의 합 (병렬이면 실제 경과 시간보다 큼)
     }

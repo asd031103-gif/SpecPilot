@@ -16,8 +16,10 @@ LLM 을 부르지 않는 부분만 여기 있다 (요약은 summarizer.py).
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -84,8 +86,12 @@ class CodeMap:
         }
 
     def save(self, path: str | Path) -> None:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(json.dumps(self.to_json(), ensure_ascii=False, indent=1), encoding="utf-8")
+        # 임시 파일에 다 쓴 뒤 바꿔 끼운다. 백그라운드 요약 갱신과 다시 판정이 겹쳐도 반쯤 쓴 파일을 읽지 않게.
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(self.to_json(), ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: str | Path) -> "CodeMap":

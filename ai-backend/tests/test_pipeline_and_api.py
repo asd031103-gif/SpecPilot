@@ -213,7 +213,7 @@ def test_parallel_run_matches_sequential(fake_llm, thinktree, monkeypatch):
     assert par.grounding_problems.keys() == seq.grounding_problems.keys()
 
 
-def test_parallel_failure_propagates(fake_llm, thinktree, monkeypatch):
+def test_parallel_failure_propagates(fake_llm, thinktree, monkeypatch, ai_checklist):
     import specpilot.pipeline.runner as runner_module
 
     spring, _, result_json = thinktree

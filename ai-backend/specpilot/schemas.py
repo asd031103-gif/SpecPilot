@@ -299,6 +299,21 @@ class TestCaseList(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# 5. FixSuggestion  (틀린 요구사항 + 판정에 쓴 코드 -> 고칠 코드 추천, 코드 검토 탭)
+# ---------------------------------------------------------------------------
+class FixHunk(BaseModel):
+    file: str = Field(description="코드 조각 제목의 파일 경로 그대로")
+    start_line: int = Field(description="바꿀 첫 줄 번호. 끼워 넣을 때는 이 줄 앞에 들어간다")
+    end_line: int = Field(description="바꿀 마지막 줄 번호 (포함). 끼워 넣을 때는 start_line - 1")
+    new_text: str = Field(description="그 줄들을 대신할 코드. 줄번호 없이, 들여쓰기 그대로. 지울 때는 빈 문자열")
+
+
+class FixSuggestion(BaseModel):
+    summary: str = Field(description="무엇을 왜 바꾸는지 한두 문장. 고칠 수 없는 항목이 있으면 그 이유")
+    hunks: list[FixHunk]
+
+
+# ---------------------------------------------------------------------------
 # 파이프라인 결과 요약 (LLM 출력 아님, API/DB 용)
 # ---------------------------------------------------------------------------
 class RequirementStatus(BaseModel):

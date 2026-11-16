@@ -98,7 +98,7 @@ def print_report(result: RunResult, truth: dict[str, str]) -> None:
             print(f"  ... 외 {len(result.test_cases) - 10}개 (output/result.json)")
     u = result.usage.summary()
     print("-" * 90)
-    by_stage = ", ".join(f"{k}: ${v['cost_usd']}" for k, v in u["by_stage"].items())
+    by_stage = ", ".join(f"{k}: ${v['cost_usd']} ({v['seconds']}초)" for k, v in u["by_stage"].items())
     print(f"LLM 호출 {u['calls']}회 (응답 재사용 {u['reused']}회), 비용 약 ${u['total_cost_usd']}  {by_stage}")
     print("=" * 90)
 

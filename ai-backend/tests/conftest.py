@@ -286,6 +286,14 @@ class FakeMessages:
         if schema == "VerificationList":
             items = json.loads(text.split("항목마다 판정 하나씩):\n", 1)[1])
             return {"verifications": [self._verification(item) for item in items]}
+        if schema == "FixSuggestion":
+            # 보여준 첫 조각의 첫 줄을 바꾸고, 보여주지 않은 줄(9999)을 가리키는 수정안 하나를 섞는다 (버려져야 함)
+            m = re.search(r"^### 파일: (\S+)  \[.*?\]  lines (\d+)-(\d+)", text, flags=re.M)
+            file, start = m.group(1), int(m.group(2))
+            return {"summary": "문구를 기획서대로 바꾼다", "hunks": [
+                {"file": file, "start_line": start, "end_line": start, "new_text": "// fixed"},
+                {"file": file, "start_line": 9999, "end_line": 9999, "new_text": "// outside"},
+            ]}
         if schema == "TestCaseList":
             m = re.search(r"테스트 ID 는 (TC-\d{3})-1", text)
             prefix = m.group(1) if m else "TC-000"
@@ -313,9 +321,16 @@ class FakeBatches:
         self.messages = messages
         self.submitted: list[list[dict]] = []
         self.fail_ids: set[str] = set()   # 여기 넣은 custom_id 는 errored 로 돌려준다
+        self.fail_first_of: str | None = None   # 이 스키마(응답 모델 이름)의 첫 요청을 errored 로 돌려준다
 
     def create(self, *, requests):
         self.submitted.append(requests)
+        if self.fail_first_of:
+            for req in requests:
+                if self.fail_first_of in str(req["params"]["output_config"]):
+                    self.fail_ids.add(req["custom_id"])
+                    self.fail_first_of = None
+                    break
         return SimpleNamespace(id=f"batch-{len(self.submitted)}", processing_status="ended",
                                request_counts=SimpleNamespace(processing=0))
 
@@ -338,6 +353,9 @@ def isolated_result_cache(monkeypatch, tmp_path):
     from specpilot import config
 
     monkeypatch.setattr(config, "RESULT_CACHE_DIR", tmp_path / "llm_cache")
+    from specpilot.llm import batching
+    monkeypatch.setattr(batching, "IDLE_SECONDS", 0.2)    # 반값 분석: 테스트에서는 모으는 시간을 짧게
+    monkeypatch.setattr(batching, "POLL_SECONDS", 0.01)
     return tmp_path / "llm_cache"
 
 
@@ -380,6 +398,13 @@ STAGE1_SPEC = """# 회원 로그인 기능 기획서 (테스트용)
 
 - REQ-007: 비밀번호는 8자 이상이어야 하며 영문과 숫자를 모두 포함해야 한다.
 """
+
+
+@pytest.fixture
+def ai_checklist(monkeypatch):
+    """체크리스트를 예전처럼 AI(make_checklist)로 만든다. 기본은 프로그램(rule)이라, AI 체크리스트 동작을 보는 테스트만 켠다."""
+    from specpilot import config
+    monkeypatch.setattr(config, "CHECKLIST_MODE", "ai")
 
 
 @pytest.fixture

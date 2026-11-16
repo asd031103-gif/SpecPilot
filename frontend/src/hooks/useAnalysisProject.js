@@ -24,6 +24,7 @@ export function useAnalysisProject(projectId) {
   const timerRef = useRef(null);
   const cancelledRef = useRef(false);
   const pollRef = useRef(() => {});
+  const statusRef = useRef(null);
 
   const loadResults = useCallback(async (key) => {
     if (loadedKeyRef.current === key) return;
@@ -43,6 +44,9 @@ export function useAnalysisProject(projectId) {
       if (cancelledRef.current) return;
       setProject(data);
       setLoading(false);
+      // 실행이 끝나면 개수가 그대로여도(다시 판정 등) 결과를 새로 읽는다
+      if (statusRef.current === "running" && data.status !== "running") loadedKeyRef.current = null;
+      statusRef.current = data.status;
 
       if (data.counts?.requirements > 0) {
         await loadResults(countsKey(data));
@@ -72,10 +76,10 @@ export function useAnalysisProject(projectId) {
   }, [poll]);
 
   // 단계 일부만 돌린다 (탭마다 버튼). 이미 있는 결과는 새 결과가 저장될 때까지 그대로 보여 준다.
-  const runStages = useCallback(async (stages) => {
+  const runStages = useCallback(async (stages, options) => {
     setError("");
     try {
-      await runProjectApi(projectId, stages);
+      await runProjectApi(projectId, stages, options);
       clearTimeout(timerRef.current);
       pollRef.current();
     } catch (err) {
@@ -84,7 +88,14 @@ export function useAnalysisProject(projectId) {
     }
   }, [projectId]);
 
-  const runPipeline = useCallback(() => runStages(ALL_STAGES), [runStages]);
+  const runPipeline = useCallback((options) => runStages(ALL_STAGES, options), [runStages]);
 
-  return { project, requirements, testCases, loading, error, runStages, runPipeline, setProject };
+  // 요구사항 하나를 다시 판정했거나 코드 버전이 바뀌면 개수가 같아도 결과를 새로 읽는다
+  const reloadResults = useCallback(async () => {
+    loadedKeyRef.current = null;
+    clearTimeout(timerRef.current);
+    await pollRef.current();
+  }, []);
+
+  return { project, requirements, testCases, loading, error, runStages, runPipeline, reloadResults, setProject };
 }
