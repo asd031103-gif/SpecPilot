@@ -66,7 +66,8 @@ def test_verify_with_codemap_on_thinktree_spring(fake_llm, thinktree, tmp_path):
     # 요구사항 단위 사용량
     by_req = result.usage.summary()["by_requirement"]
     assert set(by_req) == set(SUBSET)
-    assert set(by_req["LOGIN-002-C"]["stages"]) == {"select_screens", "select_components", "verify", "gen_tests"}   # 판정은 기본 지시문 verify
+    assert set(by_req["LOGIN-002-C"]["stages"]) == {"select_screens", "select_components", "verify", "gen_tests", "gen_diff_tests"}   # 판정은 기본 지시문 verify
+    assert "gen_diff_tests" not in by_req["NOTICE-001-2-1"]["stages"]   # 2층은 불일치·부분구현이 있는 요구사항만 (NOTICE-001-2-1 은 구현)
 
     # 두 번째 실행은 저장된 코드 지도의 요약을 재사용한다 (파일이 안 바뀌었으므로 요약 호출 0)
     fake_llm.calls.clear()
@@ -79,7 +80,10 @@ def test_verify_with_codemap_on_thinktree_spring(fake_llm, thinktree, tmp_path):
     assert loaded.code_selection.keys() == result.code_selection.keys()
     before = len(fake_llm.calls)
     again = run_pipeline(None, spring, stages=("tests",), existing=loaded)
-    assert len(fake_llm.calls) - before == len(SUBSET) and len(again.test_cases) == len(SUBSET)
+    # 체크리스트 항목마다 테스트가 하나 이상 (0.3.9). 빠진 항목이 없으니 다시 요청하지 않는다
+    new_calls = [c['schema'] for c in fake_llm.calls[before:]]
+    assert new_calls.count('TestCaseList') == len(SUBSET) and len(again.test_cases) == len(again.checklist)
+    assert set(new_calls) <= {'TestCaseList', 'DiffTestResult'}   # 2층(판정 차이)은 불일치·부분구현이 있는 요구사항만
 
 
 def test_verify_with_codemap_on_thinktree_react(fake_llm, thinktree):
@@ -141,7 +145,7 @@ def test_db_roundtrip_and_excel(fake_llm, thinktree, tmp_path):
 
     wb = openpyxl.load_workbook(io.BytesIO(export_bytes(loaded)))
     assert wb.sheetnames == ["테스트 사양서", "구현 현황", "구현 체크리스트"]
-    assert wb["테스트 사양서"].max_row == 1 + len(SUBSET)
+    assert wb["테스트 사양서"].max_row == 1 + len(result.test_cases)
 
 
 def test_http_api_end_to_end(fake_llm, thinktree, tmp_path, monkeypatch):
@@ -186,7 +190,7 @@ def test_http_api_end_to_end(fake_llm, thinktree, tmp_path, monkeypatch):
     assert ev and ev[0]["file"].endswith("MemberService.java")
     assert any(line["highlight"] and "이미 등록된 이메일" in line["text"] for line in ev[0]["snippet"])
 
-    assert len(client.get(f"/projects/{pid}/test-cases").json()) == 1
+    assert len(client.get(f"/projects/{pid}/test-cases").json()) == len(reqs["requirements"][0]["checklist"])   # 항목마다 하나
     xlsx = client.get(f"/projects/{pid}/export/test-spec.xlsx")
     assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"
 

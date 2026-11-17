@@ -83,9 +83,10 @@ class SpecVersionRow(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")   # pending | applied | discarded
     mode: Mapped[str] = mapped_column(String(20), default="incremental")  # incremental(바뀐 부분만) | full(전체 다시)
     mode_reason: Mapped[str] = mapped_column(Text, default="")       # full 인 이유 (슬라이드 구분 없음 등)
-    units: Mapped[list] = mapped_column(JSON, default=list)          # 슬라이드/페이지별 비교 [{status, old, new, title, requirements}]
+    units: Mapped[list] = mapped_column(JSON, default=list)          # 슬라이드/페이지별 비교 [{status, old, new, title, requirements, with}]
     counts: Mapped[dict] = mapped_column(JSON, default=dict)         # {unchanged, modified, added, deleted}
     estimate_usd: Mapped[float | None] = mapped_column(Float, nullable=True)   # 추출 예상 비용 (정가)
+    extract_units: Mapped[int] = mapped_column(Integer, default=0)   # AI 추출 호출 수 (같은 화면 슬라이드 묶음마다). 0 이면 예전 기록
     # 추출 뒤 결과 (applied 일 때)
     added: Mapped[list] = mapped_column(JSON, default=list)          # 새로 생긴 요구사항 ID
     changed: Mapped[list] = mapped_column(JSON, default=list)        # 내용이 바뀐 요구사항 ID (다시 판정 필요)
@@ -164,6 +165,14 @@ class TestCaseRow(Base):
     input: Mapped[str] = mapped_column(Text)
     expected: Mapped[str] = mapped_column(Text)
     note: Mapped[str] = mapped_column(Text, default="")
+    # 0.3.6 (기존 DB 에는 session._add_missing_columns 가 열을 붙인다)
+    checklist_item_id: Mapped[str] = mapped_column(String(80), default="")
+    test_type: Mapped[str] = mapped_column(String(20), default="")
+    perspective: Mapped[str] = mapped_column(String(40), default="")
+    spec_question: Mapped[str] = mapped_column(Text, default="")
+    review_memo: Mapped[str] = mapped_column(Text, default="")
+    verdict: Mapped[str] = mapped_column(String(20), default="")
+    basis: Mapped[str] = mapped_column(String(20), default="")   # 0.3.14 작성 근거: 빈 값 = 기획서, '판정 차이'
 
     project: Mapped[Project] = relationship(back_populates="test_cases")
 

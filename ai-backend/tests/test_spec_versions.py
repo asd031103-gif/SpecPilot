@@ -85,7 +85,7 @@ def test_apply_reextracts_changed_pages_and_keeps_the_rest(fake_llm, tmp_path):
 
     assert _extract_calls(fake_llm) - calls == 3                           # 바뀐 2·3·4쪽만 (5쪽은 삭제라 추출 안 함)
     assert [r.id for r in res.requirements] == ["REQ-001", "REQ-002", "REQ-003", "REQ-005", "REQ-004", "REQ-006"]
-    assert out.unchanged_count == 2 and out.kept == ["REQ-003"]           # 다시 추출했지만 내용이 같다
+    assert out.unchanged_count == 3 and out.kept == []                     # 2쪽의 REQ-003 은 다시 추출했지만 내용이 같아 그대로
     assert out.changed == ["REQ-004"] and sorted(out.added) == ["REQ-005", "REQ-006"] and out.removed == ["REQ-007", "REQ-008"]
     assert out.previous_status == {"REQ-004": "구현"}                     # 바뀌기 전 판정 (전후 비교용)
 
@@ -107,6 +107,16 @@ def test_document_without_pages_falls_back_to_full(fake_llm, tmp_path):
     assert pv.mode == "full" and "슬라이드·페이지 구분" in pv.mode_reason
     out = spec_update.apply(old, new, existing, mode="full", parallel=1)
     assert out.kept == ["REQ-001"] and out.changed == ["REQ-002"] and out.unchanged_count == 0
+
+
+def test_screen_name_change_counts_as_changed():
+    """화면 이름이 바뀌면 판정 때 보는 코드가 달라지므로 내용이 같아도 바뀐 요구사항으로 본다."""
+    from specpilot.schemas import Requirement
+
+    old = Requirement(id="REQ-001", feature="로그인", condition="c", action="a", expected_result="e",
+                      original_text="로그인한다", screen="로그인")
+    assert spec_update._same_content(old, old.model_copy(update={"source_location": "slide 9"}))   # 위치만 다르면 같음
+    assert not spec_update._same_content(old, old.model_copy(update={"screen": "로그인 팝업"}))
 
 
 # ---------------------------------------------------------------- API
@@ -158,8 +168,8 @@ def test_api_upload_preview_apply_and_history(api_client, fake_llm, tmp_path):
     hist = client.get(f"/projects/{pid}/spec/versions").json()
     assert hist["current"] == 2 and hist["pending"] is None
     v2 = hist["versions"][0]
-    assert v2["status"] == "applied" and v2["kept"] == ["REQ-003"] and v2["changed"] == ["REQ-004"]
-    assert sorted(v2["added"]) == ["REQ-005", "REQ-006"] and v2["removed"] == ["REQ-007", "REQ-008"] and v2["unchanged_count"] == 2
+    assert v2["status"] == "applied" and v2["kept"] == [] and v2["changed"] == ["REQ-004"]
+    assert sorted(v2["added"]) == ["REQ-005", "REQ-006"] and v2["removed"] == ["REQ-007", "REQ-008"] and v2["unchanged_count"] == 3
 
     reqs = client.get(f"/projects/{pid}/requirements").json()
     assert {r["id"] for r in reqs["requirements"]} == {"REQ-001", "REQ-002", "REQ-003", "REQ-004", "REQ-005", "REQ-006"}

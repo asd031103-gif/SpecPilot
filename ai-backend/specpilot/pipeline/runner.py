@@ -35,7 +35,8 @@ from specpilot.requirements.checklist import make_checklist
 from specpilot.requirements.rule_checklist import make_rule_checklist
 from specpilot.requirements.extractor import extract_requirements
 from specpilot.schemas import ChecklistItem, Requirement, RequirementStatus, Status, TestCase, Verification
-from specpilot.testgen.generator import generate_tests
+from specpilot.testgen.generator import generate_diff_tests, generate_tests
+from specpilot.testgen.quality import merge_screen_questions
 from specpilot.verification.aggregate import requirement_status, spec_review_reason
 from specpilot.verification.related import find_related
 from specpilot.code.formatting import format_chunks
@@ -530,16 +531,33 @@ def _run_body(
         stage_done("verify", result)
 
     # ---- 4. 테스트 생성 (요구사항별 병렬) ----
+    # 1층: 기획서만 보고 (판정 무관). 2층 (0.3.14): 판정이 불일치·부분구현인 항목만, 판정 이유가 말하는 차이를 겨냥.
     if "tests" in stages:
         result.test_cases = []
-        outputs = _map_requirements(
-            result.requirements,
-            lambda req: generate_tests(req, result.items_of(req.id), result.verifications_of(req.id)),
-            parallel, notify, "tests",
-        )
-        for req, (tests, usage) in zip(result.requirements, outputs):
-            result.test_cases.extend(tests)
-            _track(usage, req.id)
+
+        def _gen(req: Requirement) -> tuple[list[TestCase], list[TestCase], list[UsageRecord]]:
+            items, vers = result.items_of(req.id), result.verifications_of(req.id)
+            base, usage = generate_tests(req, items, vers)
+            diffs, diff_usage = generate_diff_tests(req, items, vers, base)
+            return base, diffs, [usage] + ([diff_usage] if diff_usage else [])
+
+        outputs = _map_requirements(result.requirements, _gen, parallel, notify, "tests")
+        diffs_of: dict[str, list[TestCase]] = {}
+        for req, (base, diffs, usages) in zip(result.requirements, outputs):
+            result.test_cases.extend(base)
+            diffs_of[req.id] = diffs
+            _track(usages, req.id)
+        # 0.3.10: 같은 화면에서 요구사항마다 반복된 서버 오류·권한 등 기획 질문을 화면당 하나로 합친다 (1층만)
+        result.test_cases, merged = merge_screen_questions(
+            result.test_cases, {r.id: getattr(r, "screen", "") or "" for r in result.requirements})
+        if merged:
+            log.info("[tests] 화면 공통 기획 질문 %d개 합침", merged)
+        # 2층은 각 요구사항의 1층 테스트 바로 뒤에 둔다
+        ordered: list[TestCase] = []
+        for req in result.requirements:
+            ordered += [t for t in result.test_cases if t.requirement_id == req.id] + diffs_of.get(req.id, [])
+        ordered += [t for t in result.test_cases if t.requirement_id not in diffs_of]
+        result.test_cases = ordered
         notify("tests", len(result.requirements), len(result.requirements), f"테스트 {len(result.test_cases)}개")
         stage_done("tests", result)
 

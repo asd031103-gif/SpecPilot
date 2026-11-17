@@ -44,6 +44,8 @@ def test_aggregate_rules():
     assert aggregate_status([v(S.IMPLEMENTED), v(S.MISMATCH)]) == S.MISMATCH
     assert aggregate_status([v(S.NOT_FOUND), v(S.NOT_FOUND)]) == S.NOT_FOUND
     assert aggregate_status([v(S.IMPLEMENTED), v(S.NOT_FOUND)]) == S.PARTIAL
+    assert aggregate_status([v(S.NOT_FOUND), v(S.NEEDS_REVIEW)]) == S.NOT_FOUND   # 0.3.6: 구현된 것이 없으면 미구현 후보
+    assert aggregate_status([v(S.PARTIAL), v(S.NOT_FOUND), v(S.NEEDS_REVIEW)]) == S.PARTIAL
     assert aggregate_status([v(S.IMPLEMENTED), v(S.NEEDS_REVIEW)]) == S.NEEDS_REVIEW
     assert aggregate_status([v(S.IMPLEMENTED), v(S.PARTIAL)]) == S.PARTIAL
     assert aggregate_status([]) == S.NEEDS_REVIEW

@@ -283,7 +283,55 @@ class VerificationList(BaseModel):
 # ---------------------------------------------------------------------------
 # 4. TestCase  (요구사항 + 판정 결과 -> 테스트 케이스)
 # ---------------------------------------------------------------------------
+TEST_TYPES = ("정상", "오류", "경계", "기획확인")
+# 0.3.9: 테스트가 확인하는 상황 (기업 평가 기준 '테스트 케이스의 품질' 의 목록 + 화면 표시)
+PERSPECTIVES = (
+    "정상 입력", "화면 표시", "잘못된 입력", "필수값 누락", "최솟값·최댓값", "권한 없는 접근", "조회 결과 없음",
+    "중복 입력", "API·서버 실패", "첨부파일 용량 초과", "외부 서비스·네트워크 실패",
+)
+
+
+class TestCaseDraft(BaseModel):
+    """LLM 이 채우는 테스트 케이스 (0.3.6). 유형·확인 항목·기획 확인 질문을 반드시 채우게 필수 필드로 둔다.
+
+    0.3.13: LLM 은 판정을 보지 않으므로 비고(note)·검토 메모(review_memo)를 쓰지 않는다 — 비고는 판정에서 코드가 만든다.
+    """
+
+    __test__ = False   # pytest 가 테스트 클래스로 모으지 않게
+
+    id: str = Field(description="테스트 ID. 예: TC-004-1")
+    requirement_id: str
+    checklist_item_id: str = Field(description="이 테스트가 확인하는 체크리스트 항목 ID 하나. 예: LOGIN-001-2-C1")
+    test_type: str = Field(description="정상 | 오류 | 경계 | 기획확인 중 하나")
+    perspective: str = Field(description="확인하는 상황 하나: " + " | ".join(PERSPECTIVES))
+    title: str
+    precondition: str
+    steps: str
+    input: str = Field(description="실제로 넣을 구체적인 값. '50자 길이의 문자열' 같은 설명 대신 만드는 방법까지 적는다")
+    expected: str = Field(description="기획서 기준 기대 결과. 화면에서 관찰할 수 있는 결과로 쓴다")
+    spec_question: str = Field(description="test_type 이 기획확인일 때 기획자에게 물을 질문. 아니면 빈 문자열")
+
+
+class TestCaseList(BaseModel):
+    test_cases: list[TestCaseDraft]
+
+
+class DiffSkip(BaseModel):
+    """0.3.16 2층: 판정 차이 테스트를 쓰지 않은 항목과 그 근거."""
+    checklist_item_id: str = Field(description="건너뛴 항목 ID")
+    covered_by: str = Field(description="이 차이를 이미 드러내는 1층 테스트 ID. 판정 이유가 원문과 맞지 않아 건너뛰면 빈 문자열")
+    reason: str = Field(description="건너뛴 이유 한 문장")
+
+
+class DiffTestResult(BaseModel):
+    """0.3.16 2층 출력: 대상 항목마다 테스트(test_cases) 아니면 건너뜀(skipped) 중 하나."""
+    test_cases: list[TestCaseDraft]
+    skipped: list[DiffSkip]
+
+
 class TestCase(BaseModel):
+    __test__ = False   # pytest 가 테스트 클래스로 모으지 않게
+
     id: str = Field(description="테스트 ID. 예: TC-004-1")
     requirement_id: str
     title: str
@@ -292,10 +340,14 @@ class TestCase(BaseModel):
     input: str
     expected: str = Field(description="기획서 기준 기대 결과")
     note: str = Field(description="현재 구현과 다른 점 등. 없으면 빈 문자열")
-
-
-class TestCaseList(BaseModel):
-    test_cases: list[TestCase]
+    # 0.3.6: 예전 result.json·DB 를 그대로 읽을 수 있게 기본값을 둔다.
+    checklist_item_id: str = ""
+    test_type: str = ""
+    perspective: str = ""    # 0.3.9 검증 관점 (PERSPECTIVES)
+    spec_question: str = ""
+    review_memo: str = ""    # 판정과 별개인 테스트 단계 의견 (판정이 구현인데 다른 점을 적은 경우). 판정 재검토 후보
+    verdict: str = ""        # 연결된 체크리스트 항목의 판정 (LLM 출력 아님, 생성 후 붙인다)
+    basis: str = Field(default="", description="작성 근거. 빈 값 = 기획서, '판정 차이' = 판정 이유를 보고 차이를 겨냥한 테스트 (0.3.14)")
 
 
 # ---------------------------------------------------------------------------

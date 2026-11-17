@@ -90,6 +90,7 @@ function SpecPreviewDialog({ preview: pv, onClose, onDiscard, onApply }) {
                 <p className="mt-1 text-[11px] text-slate-400">
                   {UNIT_NOTE[u.status]}
                   {u.requirements.length > 0 && ` · 지금 요구사항 ${u.requirements.length}개`}
+                  {u.with?.length > 0 && ` · 같은 화면이라 ${u.with.map((w) => unitWhere({ new: w })).join(", ")}도 함께 읽어요 (그쪽 요구사항은 그대로)`}
                 </p>
                 <IdChips ids={u.requirements} />
               </li>

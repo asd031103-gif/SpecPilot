@@ -136,8 +136,8 @@ def _marker_neighbors(shapes: list) -> dict[int, str]:
              and s.text_frame.text.strip() and not _MARKER_TEXT.match(s.text_frame.text.strip())]
     out: dict[int, str] = {}
     for m in (s for s in shapes if _is_marker(s)):
-        l, t, r, b = box(m)
-        cx, cy = (l + r) / 2, (t + b) / 2
+        ml, mt, mr, mb = box(m)
+        cx, cy = (ml + mr) / 2, (mt + mb) / 2
         best, best_gap = None, None
         for s in texts:
             sl, st, sr, sb = box(s)

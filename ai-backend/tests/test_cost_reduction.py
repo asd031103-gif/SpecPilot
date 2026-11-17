@@ -33,7 +33,7 @@ def test_system_prompt_cached_only_for_stage1(fake_llm, stage1_spec, thinktree, 
     assert by_schema["RequirementDraftList"] == {True}
     assert by_schema["ChecklistItemList"] == {True}
     assert by_schema["VerificationList"] == {True}       # 판정도 지시문 캐시 (모든 호출에 같은 지시문)
-    assert by_schema["TestCaseList"] == {False}
+    assert by_schema["TestCaseList"] == {True}           # 테스트 지시문도 길고 모든 호출에 같다
     assert by_schema["ScreenSelection"] == {False}       # 코드 선택 지시문은 짧아 system 캐시를 켜지 않는다
 
 

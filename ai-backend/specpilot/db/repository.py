@@ -21,6 +21,7 @@ from specpilot.db.models import (
 from specpilot.llm.usage import UsageRecord
 from specpilot.pipeline.runner import RunResult
 from specpilot.schemas import ChecklistItem, Requirement, TestCase, Verification
+from specpilot.testgen.quality import attach_verdicts
 
 
 # ---------------------------------------------------------------- project
@@ -223,6 +224,8 @@ def save_result(session: Session, project_id: int, result: RunResult) -> None:
         session.add(TestCaseRow(
             project_id=project_id, tc_id=t.id, req_id=t.requirement_id, title=t.title, precondition=t.precondition,
             steps=t.steps, input=t.input, expected=t.expected, note=t.note,
+            checklist_item_id=t.checklist_item_id, test_type=t.test_type, perspective=t.perspective, spec_question=t.spec_question,
+            review_memo=t.review_memo, verdict=t.verdict, basis=t.basis,
         ))
     _add_llm_calls(session, project_id, result.usage.records)
     session.commit()
@@ -445,7 +448,7 @@ def spec_version_view(row: SpecVersionRow) -> dict:
         return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).isoformat() if t else None   # SQLite 는 시간대를 버린다
     return {
         "version": row.version, "filename": row.filename, "status": row.status, "mode": row.mode, "mode_reason": row.mode_reason,
-        "units": row.units or [], "counts": row.counts or {}, "estimate_usd": row.estimate_usd,
+        "units": row.units or [], "counts": row.counts or {}, "estimate_usd": row.estimate_usd, "extract_units": row.extract_units or 0,
         "added": row.added or [], "changed": row.changed or [], "kept": row.kept or [], "removed": row.removed or [],
         "unchanged_count": row.unchanged_count, "created_at": iso(row.created_at), "applied_at": iso(row.applied_at),
     }
@@ -476,7 +479,11 @@ def load_result(session: Session, project_id: int) -> RunResult:
         result.test_cases.append(TestCase(
             id=row.tc_id, requirement_id=row.req_id, title=row.title, precondition=row.precondition,
             steps=row.steps, input=row.input, expected=row.expected, note=row.note,
+            checklist_item_id=row.checklist_item_id or "", test_type=row.test_type or "", perspective=row.perspective or "",
+            spec_question=row.spec_question or "", review_memo=row.review_memo or "", verdict=row.verdict or "",
+            basis=row.basis or "",
         ))
+    attach_verdicts(result.test_cases, result.verifications)   # 0.3.13: 테스트의 판정·비고는 저장된 값이 아니라 지금 판정에서
     return result
 
 
@@ -503,6 +510,7 @@ PIPELINE_STEP_OF = {
     "select_components": "verify",
     "verify": "verify",
     "gen_tests": "tests",
+    "gen_diff_tests": "tests",
     "suggest_fix": "fix",   # 코드 검토 탭의 AI 수정 코드 추천 (파이프라인 단계가 아니다)
 }
 

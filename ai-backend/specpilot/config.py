@@ -72,7 +72,10 @@ STAGE_CONFIG: dict[str, StageConfig] = {
     # 판정 지시문은 모든 호출에 같으므로 system 캐시를 켠다 (두 번째 호출부터 지시문 입력 단가 10%). 판정 결과는 바뀌지 않는다.
     # 응답 재사용(reuse_results)은 흔들림 측정 실험 때문에 끈 채로 둔다.
     "verify":               StageConfig(DEFAULT_MODEL, max_tokens=16384, thinking="adaptive", effort="medium", cache_system=True),
-    "gen_tests":            StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="disabled"),
+    # 테스트 지시문도 모든 호출에 같으므로 system 캐시를 켠다 (두 번째 호출부터 지시문 입력 단가 10%). 결과는 바뀌지 않는다.
+    "gen_tests":            StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="disabled", cache_system=True),
+    # 0.3.14 2층: 불일치·부분구현 항목에 판정 차이를 겨냥한 테스트 (그런 항목이 있는 요구사항만 부른다)
+    "gen_diff_tests":       StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="disabled", cache_system=True),
     # 코드 검토 탭의 AI 수정 코드 추천. 사용자가 누른 요구사항 하나만 부른다. 코드를 바꾸는 일이라 판정과 같은 모델·생각 수준.
     "suggest_fix":          StageConfig(DEFAULT_MODEL, max_tokens=12000, thinking="adaptive", effort="medium"),
 }

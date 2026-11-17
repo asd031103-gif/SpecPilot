@@ -21,25 +21,28 @@ from specpilot.documents.parsers import read_document
 from specpilot.llm.usage import UsageRecord
 from specpilot.pipeline.runner import RunResult
 from specpilot.requirements.checklist import make_checklist
-from specpilot.requirements.extractor import extract_requirements
-from specpilot.requirements.incremental_extractor import group_previous_requirements, incremental_extract_requirements
+from specpilot.requirements.extractor import extract_requirements, split_document
+from specpilot.requirements.incremental_extractor import (
+    extraction_groups, group_previous_requirements, incremental_extract_requirements,
+)
 from specpilot.requirements.rule_checklist import make_rule_checklist
 from specpilot.schemas import Requirement
 
 # 내용이 같은지 볼 때 비교하는 칸. 출처(source_location·문서 이름)는 슬라이드 번호가 밀리면 바뀌므로 보지 않는다.
+# 화면 이름(screen)이 바뀌면 판정 때 보는 코드가 달라지므로 바뀐 것으로 본다.
 CONTENT_FIELDS = ("feature", "condition", "action", "business_rules", "expected_result", "exception_cases",
-                  "requirement_type", "original_text")
+                  "requirement_type", "original_text", "screen")
 
 
 @dataclass
 class Preview:
     mode: str                      # incremental | full
     mode_reason: str               # full 인 이유
-    units: list[dict]              # [{status, old, new, title, requirements}] — 바뀌지 않은 단위는 빼고 요약만
+    units: list[dict]              # [{status, old, new, title, requirements, with}] — 바뀌지 않은 단위는 빼고 요약만. with: 같은 화면이라 함께 읽는 단위
     counts: dict[str, int]         # {unchanged, modified, added, deleted}
     affected: list[str]            # 수정·삭제되는 단위에 있던 요구사항 (다시 추출되거나 없어질 수 있음)
     unchanged_count: int           # 바뀌지 않은 단위의 요구사항 수 (그대로 씀)
-    extract_units: int             # AI 로 추출할 단위 수 (full 이면 문서 전체 1)
+    extract_units: int             # AI 추출 호출 수 (같은 화면 묶음마다. full 이면 문서 전체 1)
 
 
 @dataclass
@@ -84,6 +87,8 @@ def preview(old_path: str | Path, new_path: str | Path, previous: list[Requireme
         return Preview(mode="full", mode_reason=reason, units=[], counts=counts, affected=[r.id for r in previous],
                        unchanged_count=0, extract_units=1)
     by_unit = group_previous_requirements(diff, previous)
+    groups = extraction_groups(diff, by_unit)
+    read_with = {(c.new.kind, c.new.number): [_unit_ref(x.new) for x in g.context] for g in groups for c in g.changed}
     units, affected, unchanged = [], [], 0
     for c in diff.changes:
         ids = [r.id for r in by_unit.get((c.old.kind, c.old.number), [])] if c.old is not None else []
@@ -92,9 +97,11 @@ def preview(old_path: str | Path, new_path: str | Path, previous: list[Requireme
             continue
         affected += ids
         units.append({"status": c.status, "old": _unit_ref(c.old), "new": _unit_ref(c.new),
-                      "title": _title((c.new or c.old).content), "requirements": ids})
+                      "title": _title((c.new or c.old).content), "requirements": ids,
+                      "with": read_with.get((c.new.kind, c.new.number), []) if c.new is not None else []})
+    calls = sum(len(split_document(g.text())) for g in groups)
     return Preview(mode="incremental", mode_reason="", units=units, counts=counts, affected=affected,
-                   unchanged_count=unchanged, extract_units=counts["modified"] + counts["added"])
+                   unchanged_count=unchanged, extract_units=calls)
 
 
 def has_changes(p: Preview) -> bool:

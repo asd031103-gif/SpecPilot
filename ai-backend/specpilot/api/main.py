@@ -518,7 +518,10 @@ def _spec_view(session, project, row) -> dict:
     view = repo.spec_version_view(row)
     view["affected"] = list(dict.fromkeys(rid for u in view["units"] for rid in u["requirements"])) if row.mode == "incremental" \
         else [r.id for r in repo.load_result(session, project.id).requirements]
-    view["extract_units"] = (view["counts"].get("modified", 0) + view["counts"].get("added", 0)) if row.mode == "incremental" else 1
+    if row.mode != "incremental":
+        view["extract_units"] = 1
+    elif not view["extract_units"]:   # 같은 화면 묶음 전에 올린 기록
+        view["extract_units"] = view["counts"].get("modified", 0) + view["counts"].get("added", 0)
     return view
 
 
@@ -564,7 +567,7 @@ async def upload_spec_version(project_id: int, spec: UploadFile = File(..., desc
         path.replace(final)
         row = repo.add_pending_spec(session, project_id, filename=spec.filename or final.name, path=str(final), mode=pv.mode,
                                     mode_reason=pv.mode_reason, units=pv.units, counts=pv.counts, estimate_usd=estimate,
-                                    unchanged_count=pv.unchanged_count)
+                                    unchanged_count=pv.unchanged_count, extract_units=pv.extract_units)
         return _spec_view(session, project, row)
     finally:
         session.close()

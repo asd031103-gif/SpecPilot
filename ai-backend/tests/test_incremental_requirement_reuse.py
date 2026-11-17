@@ -48,8 +48,8 @@ class PerRequirementReuseTests(unittest.TestCase):
             self.assertEqual(result.reused_ids, ["LOGIN-001"])
             self.assertEqual(result.replaced_ids, ["LOGIN-002"])
             self.assertEqual(result.removed_ids, ["LOGIN-002"])
-            self.assertEqual(result.extracted_ids, ["LOGIN-002-INC-001"])
-            self.assertEqual([r.id for r in result.requirements], ["LOGIN-001", "LOGIN-002-INC-001"])
+            self.assertEqual(result.extracted_ids, ["LOGIN-002"])                # 같은 슬라이드의 원래 ID 는 그대로 (바뀐 요구사항)
+            self.assertEqual([r.id for r in result.requirements], ["LOGIN-001", "LOGIN-002"])
             self.assertEqual(previous[0].id, "LOGIN-001")
 
     def test_same_text_but_changed_business_rule_is_not_reused(self):
@@ -65,7 +65,7 @@ class PerRequirementReuseTests(unittest.TestCase):
                 result = incremental_extract_requirements(old, new, previous)
             self.assertEqual(result.reused_ids, [])
             self.assertEqual(result.removed_ids, ["REQ-001"])
-            self.assertEqual(result.extracted_ids, ["REQ-001-INC-001"])
+            self.assertEqual(result.extracted_ids, ["REQ-001"])                 # 다시 추출(바뀜), ID 는 그대로
 
     def test_ambiguous_duplicate_content_is_not_auto_matched(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -301,20 +301,31 @@ class FakeMessages:
         if schema == "TestCaseList":
             m = re.search(r"테스트 ID 는 (TC-\d{3})-1", text)
             prefix = m.group(1) if m else "TC-000"
+            # 체크리스트 항목마다 테스트 하나 (빠진 항목이 있으면 생성기가 다시 요청하므로 모두 덮는다)
+            m = re.search(r"체크리스트:\n(.*?)\n\n", text, flags=re.S)
+            item_ids = [it["id"] for it in json.loads(m.group(1))] if m else [""]
             return {
                 "test_cases": [
                     {
-                        "id": f"{prefix}-1",
+                        "id": f"{prefix}-{n}",
                         "requirement_id": "x",
+                        "checklist_item_id": item_id,
+                        "test_type": "정상",
+                        "perspective": "정상 입력",
                         "title": "정상",
                         "precondition": "-",
                         "steps": "-",
                         "input": "정상 입력",
                         "expected": "성공",
                         "note": "",
+                        "spec_question": "",
+                        "review_memo": "",
                     }
+                    for n, item_id in enumerate(item_ids, start=1)
                 ]
             }
+        if schema == "DiffTestResult":   # 0.3.16 2층: 가짜는 테스트 없이 건너뜀만
+            return {"test_cases": [], "skipped": []}
         raise AssertionError(f"알 수 없는 스키마: {schema}")
 
 

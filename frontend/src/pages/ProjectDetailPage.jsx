@@ -565,10 +565,31 @@ function TestCaseDetail({ tc }) {
         <p className="font-semibold text-slate-400">기대 결과</p>
         <p className="mt-1 text-slate-700">{tc.expected || "-"}</p>
       </div>
+      {(tc.test_type || tc.perspective || tc.checklist_item_id || tc.verdict) && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-500 sm:col-span-3">
+          {tc.test_type && <span>유형 · <b className="text-slate-700">{tc.test_type}</b></span>}
+          {tc.basis && <span>작성 근거 · <b className="text-rose-600">{tc.basis}</b></span>}
+          {tc.perspective &&<span>검증 관점 · <b className="text-slate-700">{tc.perspective}</b></span>}
+          {tc.checklist_item_id && <span>확인 항목 · <span className="font-mono text-slate-700">{tc.checklist_item_id}</span></span>}
+          {tc.verdict && <span>현재 판정 · <b className="text-slate-700">{tc.verdict}</b></span>}
+        </div>
+      )}
       {tc.note && (
         <div className="sm:col-span-3">
           <p className="font-semibold text-amber-600">비고</p>
           <p className="mt-1 text-amber-700">{tc.note}</p>
+        </div>
+      )}
+      {tc.spec_question && (
+        <div className="sm:col-span-3">
+          <p className="font-semibold text-violet-600">기획 확인 질문</p>
+          <p className="mt-1 text-violet-700">{tc.spec_question}</p>
+        </div>
+      )}
+      {tc.review_memo && (
+        <div className="sm:col-span-3">
+          <p className="font-semibold text-slate-500">검토 메모 (판정과 별개, 판정 재검토 후보)</p>
+          <p className="mt-1 text-slate-600">{tc.review_memo}</p>
         </div>
       )}
     </div>
@@ -726,8 +747,15 @@ function TestCaseTable({ testCases, requirementsData, onExport, focusReqId, onCl
                           <td className="px-4 py-2.5 text-xs text-slate-600">{tc.input || "-"}</td>
                           <td className="px-4 py-2.5 text-slate-600">{tc.expected}</td>
                           <td className="px-4 py-2.5">
-                            {tc.note && (
-                              <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">비고</span>
+                            {tc.basis && (
+                              <span className="mr-1 rounded-md bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800">차이</span>
+                            )}
+                            {tc.test_type === "기획확인" ? (
+                              <span className="rounded-md bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800">기획</span>
+                            ) : (
+                              tc.note && (
+                                <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">비고</span>
+                              )
                             )}
                           </td>
                         </tr>
