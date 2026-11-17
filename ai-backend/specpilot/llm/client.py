@@ -155,7 +155,7 @@ def call_llm(
         schema: 응답을 검증할 pydantic 모델.
         cache_until_block: 1 이상이면 그 번째 블록까지를 캐시 접두사로 표시한다.
             예: blocks=[코드, 질문], cache_until_block=1 -> system + 코드 가 캐시된다.
-        config: 단계 설정을 덮어쓰고 싶을 때 (모델 비교 실험용).
+        config: 단계 설정을 덮어쓰고 싶을 때 (모델 비교용).
     Returns:
         (검증된 응답 객체, 사용량 기록)
     Raises:

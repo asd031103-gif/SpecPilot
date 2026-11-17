@@ -80,7 +80,7 @@ def test_verify_with_codemap_on_thinktree_spring(fake_llm, thinktree, tmp_path):
     assert loaded.code_selection.keys() == result.code_selection.keys()
     before = len(fake_llm.calls)
     again = run_pipeline(None, spring, stages=("tests",), existing=loaded)
-    # 체크리스트 항목마다 테스트가 하나 이상 (0.3.9). 빠진 항목이 없으니 다시 요청하지 않는다
+    # 체크리스트 항목마다 테스트가 하나 이상. 빠진 항목이 없으니 다시 요청하지 않는다
     new_calls = [c['schema'] for c in fake_llm.calls[before:]]
     assert new_calls.count('TestCaseList') == len(SUBSET) and len(again.test_cases) == len(again.checklist)
     assert set(new_calls) <= {'TestCaseList', 'DiffTestResult'}   # 2층(판정 차이)은 불일치·부분구현이 있는 요구사항만

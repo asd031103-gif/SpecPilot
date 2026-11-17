@@ -74,7 +74,7 @@ STAGE_CONFIG: dict[str, StageConfig] = {
     "verify":               StageConfig(DEFAULT_MODEL, max_tokens=16384, thinking="adaptive", effort="medium", cache_system=True),
     # 테스트 지시문도 모든 호출에 같으므로 system 캐시를 켠다 (두 번째 호출부터 지시문 입력 단가 10%). 결과는 바뀌지 않는다.
     "gen_tests":            StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="disabled", cache_system=True),
-    # 0.3.14 2층: 불일치·부분구현 항목에 판정 차이를 겨냥한 테스트 (그런 항목이 있는 요구사항만 부른다)
+    # 2층: 불일치·부분구현 항목에 판정 차이를 겨냥한 테스트 (그런 항목이 있는 요구사항만 부른다)
     "gen_diff_tests":       StageConfig(DEFAULT_MODEL, max_tokens=4096, thinking="disabled", cache_system=True),
     # 코드 검토 탭의 AI 수정 코드 추천. 사용자가 누른 요구사항 하나만 부른다. 코드를 바꾸는 일이라 판정과 같은 모델·생각 수준.
     "suggest_fix":          StageConfig(DEFAULT_MODEL, max_tokens=12000, thinking="adaptive", effort="medium"),
@@ -117,7 +117,7 @@ CONTEXT_TOKEN_CAP = int(os.getenv("SPECPILOT_CONTEXT_TOKEN_CAP", "12000"))
 # 화면 하나가 쓰는 클래스의 규칙 전부는 1,000~2,200 토큰 정도라, 여러 화면이 같이 쓰는 클래스부터 잘린다.
 STYLE_TOKEN_CAP = int(os.getenv("SPECPILOT_STYLE_TOKEN_CAP", "1500"))
 # 기획서 화면 이름 표 {화면 코드: 화면 이름} (verification/spec_screens.py). 화면 고르기·판정에 spec_screen 으로 넣는다.
-# 비어 있으면 끔. 예: SPECPILOT_SCREEN_MAP=sample/thinktree/screen_map.json
+# 비어 있으면 끔. 예: SPECPILOT_SCREEN_MAP=screen_map.json (내용 예: {"NOTICE-005": "공지사항 수정(삭제 팝업)"})
 SCREEN_MAP_PATH = os.getenv("SPECPILOT_SCREEN_MAP", "")
 # 요약 한 번에 묶어 보낼 코드 분량 (토큰 추정치)
 SUMMARY_BATCH_TOKENS = int(os.getenv("SPECPILOT_SUMMARY_BATCH_TOKENS", "8000"))

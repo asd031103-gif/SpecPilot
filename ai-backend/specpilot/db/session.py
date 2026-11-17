@@ -37,7 +37,7 @@ def _default_sql(column) -> str:
 
 def _add_missing_columns() -> None:
     """create_all 은 이미 있는 테이블에 열을 추가하지 않는다.
-    모델에 새로 생긴 열(예: 0.3.0 의 requirements.code_selection)을 기존 DB 에 붙인다. 이름 변경·삭제는 하지 않는다."""
+    모델에 새로 생긴 열(예: 의 requirements.code_selection)을 기존 DB 에 붙인다. 이름 변경·삭제는 하지 않는다."""
     inspector = inspect(engine)
     with engine.begin() as conn:
         for table in Base.metadata.sorted_tables:

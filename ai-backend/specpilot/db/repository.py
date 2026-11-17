@@ -483,7 +483,7 @@ def load_result(session: Session, project_id: int) -> RunResult:
             spec_question=row.spec_question or "", review_memo=row.review_memo or "", verdict=row.verdict or "",
             basis=row.basis or "",
         ))
-    attach_verdicts(result.test_cases, result.verifications)   # 0.3.13: 테스트의 판정·비고는 저장된 값이 아니라 지금 판정에서
+    attach_verdicts(result.test_cases, result.verifications)   # 테스트의 판정·비고는 저장된 값이 아니라 지금 판정에서
     return result
 
 

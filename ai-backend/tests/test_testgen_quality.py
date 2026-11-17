@@ -1,4 +1,4 @@
-"""0.3.6 테스트 케이스 후처리·품질 점검 (LLM 호출 없음)."""
+"""테스트 케이스 후처리·품질 점검 (LLM 호출 없음)."""
 from __future__ import annotations
 
 from specpilot.schemas import ChecklistItem, TestCase, TestCaseDraft, Verification
@@ -40,13 +40,13 @@ def test_note_follows_verdict_and_duplicates_dropped():
     assert tests[0].note == "" and tests[0].review_memo == "" and tests[0].verdict == "구현"
     assert tests[1].note.startswith(NOT_IMPLEMENTED_NOTE) and "코드에 없음" in tests[1].note and "판정 대상 화면" not in tests[1].note
     assert tests[2].test_type == "오류" and tests[2].note.startswith("판정 불일치") and tests[2].note.endswith(LOW_CONFIDENCE_NOTE)
-    assert tests[3].test_type == "기획확인" and tests[3].spec_question == "자릿수는?" and tests[3].note == ""   # 0.3.13: LLM 비고는 쓰지 않는다
+    assert tests[3].test_type == "기획확인" and tests[3].spec_question == "자릿수는?" and tests[3].note == ""   # LLM 비고는 쓰지 않는다
     assert stats["중복 제거"] == 1 and stats["판정 비고 붙임"] == 2
     assert stats["항목 연결 실패"] == 1
 
 
 def test_0313_verdict_attached_by_code_and_refreshed_after_reverify():
-    """0.3.13: 판정 없이 만든 테스트에 판정·비고를 코드가 붙이고, 다시 판정하면 테스트를 다시 만들지 않아도 따라간다."""
+    """판정 없이 만든 테스트에 판정·비고를 코드가 붙이고, 다시 판정하면 테스트를 다시 만들지 않아도 따라간다."""
     tests, _ = postprocess([_draft(1, "R-1-C1")], "R-1", [_item("R-1-C1")], [])   # 판정 전 생성
     assert tests[0].verdict == "" and tests[0].note == ""
     attach_verdicts(tests, [_ver("R-1-C1", "미구현 후보")])
@@ -82,7 +82,7 @@ def test_spec_question_cleared_for_non_spec_types():
 def test_old_result_loads_and_report_runs():
     old = {"id": "TC-1", "requirement_id": "R-1", "title": "오류 케이스", "precondition": "-", "steps": "-",
            "input": "50자 길이의 문자열", "expected": "정상적으로 처리된다", "note": "다를 수 있음"}
-    assert TestCase(**old).test_type == ""   # 0.3.5 result.json 을 그대로 읽는다
+    assert TestCase(**old).test_type == ""   # 예전 result.json 을 그대로 읽는다
     result = {
         "test_cases": [old, dict(old, id="TC-2")],
         "checklist": [{"id": "R-1-C1", "requirement_id": "R-1"}],
@@ -96,7 +96,7 @@ def test_old_result_loads_and_report_runs():
 
 
 def test_excel_row_traces_spec_location_and_evidence():
-    """테스트 사양서 한 줄에서 기획서 위치 → 확인 항목 → 현재 판정 → 근거 코드를 따라갈 수 있다 (0.3.6)."""
+    """테스트 사양서 한 줄에서 기획서 위치 → 확인 항목 → 현재 판정 → 근거 코드를 따라갈 수 있다."""
     from specpilot.export.excel import build_workbook, tc_evidence
     from specpilot.pipeline.runner import RunResult
     from specpilot.schemas import Evidence, Requirement
@@ -121,7 +121,7 @@ def test_excel_row_traces_spec_location_and_evidence():
 
 
 def test_037_near_duplicates_type_fix_item_guess_and_cap():
-    """0.3.7: 표현만 다른 중복·같은 질문 제거, 오류→정상 정정, 틀린 항목 ID 추정, 요구사항당 5개 상한 (항목 커버리지는 지킨다)."""
+    """표현만 다른 중복·같은 질문 제거, 오류→정상 정정, 틀린 항목 ID 추정, 요구사항당 5개 상한 (항목 커버리지는 지킨다)."""
     items = [ChecklistItem(id=f"R-1-C{i}", requirement_id="R-1", category="LOGIC", description=d, keywords=[])
              for i, d in enumerate(["비밀번호 8자리 이상 검증", "눈 아이콘 토글", "전화번호 형식"], start=1)]
     vers = [_ver(it.id, "구현") for it in items]
@@ -147,7 +147,7 @@ def test_037_near_duplicates_type_fix_item_guess_and_cap():
 
 
 def test_038_spec_review_always_gets_planning_question():
-    """0.3.8: 기획서 확인 필요 요구사항에 LLM 이 기획확인을 안 만들면 코드가 하나 붙인다. 이미 있으면 그대로."""
+    """기획서 확인 필요 요구사항에 LLM 이 기획확인을 안 만들면 코드가 하나 붙인다. 이미 있으면 그대로."""
     items, vers = [_item("R-1-C1")], [_ver("R-1-C1", "구현")]
     reason = "원문 문장이 '확'에서 잘려 저장 처리의 세부 동작이 불명확함"
     tests, stats = postprocess([_draft(1, "R-1-C1", "오류", "제목 빈 값", "저장되지 않는다")], "R-1", items, vers, spec_review=reason)
@@ -162,7 +162,7 @@ def test_038_spec_review_always_gets_planning_question():
 
 
 def test_039_perspective_cap_by_items_and_situations():
-    """0.3.9: 검증 관점 정규화, 항목이 5개보다 많으면 항목 수까지 허용, 요구사항 글에서 오류·제한 상황 고르기."""
+    """검증 관점 정규화, 항목이 5개보다 많으면 항목 수까지 허용, 요구사항 글에서 오류·제한 상황 고르기."""
     from specpilot.schemas import Requirement
     from specpilot.testgen.generator import situations_for
     from specpilot.testgen.quality import normalize_perspective
@@ -183,7 +183,7 @@ def test_039_perspective_cap_by_items_and_situations():
 
 
 def test_039_missing_items_are_requested_again(monkeypatch):
-    """0.3.9: 첫 응답에 테스트가 없는 체크리스트 항목이 있으면 그 항목만 한 번 더 요청해 채운다."""
+    """첫 응답에 테스트가 없는 체크리스트 항목이 있으면 그 항목만 한 번 더 요청해 채운다."""
     from specpilot.llm.usage import UsageRecord
     from specpilot.schemas import Requirement, TestCaseList
     from specpilot.testgen import generator
@@ -208,7 +208,7 @@ def test_039_missing_items_are_requested_again(monkeypatch):
 
 
 def test_0310_screen_level_questions_are_merged():
-    """0.3.10: 같은 화면(팝업은 부모 화면)·같은 관점의 기획 질문은 하나만. 항목의 유일한 테스트면 남긴다."""
+    """같은 화면(팝업은 부모 화면)·같은 관점의 기획 질문은 하나만. 항목의 유일한 테스트면 남긴다."""
     from specpilot.testgen.quality import merge_screen_questions, screen_key
 
     assert screen_key("NOTICE-004-5", "공지사항 수정 > 삭제 확인 팝업") == "공지사항 수정"
@@ -233,7 +233,7 @@ def test_0310_screen_level_questions_are_merged():
 
 
 def test_0311_spec_review_needs_non_screen_question_and_type_filled():
-    """0.3.11: 확인 필요 요구사항에 서버 오류 질문만 있으면 그건 화면 공통으로 합쳐질 수 있으므로 기획 질문을 따로 붙인다. 빈 유형은 채운다."""
+    """확인 필요 요구사항에 서버 오류 질문만 있으면 그건 화면 공통으로 합쳐질 수 있으므로 기획 질문을 따로 붙인다. 빈 유형은 채운다."""
     items, vers = [_item("R-1-C1")], [_ver("R-1-C1", "구현")]
     server_q = _draft(1, "R-1-C1", "기획확인", "x", "기준 없음", q="저장 중 서버 오류가 나면?")
     server_q.perspective = "API·서버 실패"
@@ -245,7 +245,7 @@ def test_0311_spec_review_needs_non_screen_question_and_type_filled():
 
 
 def test_0312_blank_perspective_guessed_and_blank_input_is_none():
-    """0.3.12: 자동 추가 기획확인도 검증 관점이 있고(화면 공통 관점은 피함), 입력이 빈 테스트는 '없음'."""
+    """자동 추가 기획확인도 검증 관점이 있고(화면 공통 관점은 피함), 입력이 빈 테스트는 '없음'."""
     items, vers = [_item("R-1-C1")], [_ver("R-1-C1", "구현")]
     show = _draft(1, "R-1-C1", "정상", "", "목록에 번호·제목·작성자 컬럼이 표시된다")
     show.perspective = ""
@@ -259,7 +259,7 @@ def test_0312_blank_perspective_guessed_and_blank_input_is_none():
 
 
 def test_0314_diff_tests_target_mismatch_items_only(monkeypatch):
-    """0.3.14 2층: 불일치·부분구현 항목만, 판정 이유를 보고 차이를 겨냥한 테스트를 항목당 1개. 1층과 같으면 버린다."""
+    """2층: 불일치·부분구현 항목만, 판정 이유를 보고 차이를 겨냥한 테스트를 항목당 1개. 1층과 같으면 버린다."""
     from specpilot.llm.usage import UsageRecord
     from specpilot.schemas import DiffSkip, DiffTestResult, Requirement
     from specpilot.testgen import generator
@@ -303,7 +303,7 @@ def test_0314_no_diff_call_without_mismatch(monkeypatch):
 
 
 def test_0315_redundant_diff_dropped_but_new_condition_kept():
-    """0.3.15: 1층이 확인한 문구를 '정확히' 로만 다시 확인하면 버리고, 조건이 붙으면 남긴다 (11/17 실측 6건)."""
+    """1층이 확인한 문구를 '정확히' 로만 다시 확인하면 버리고, 조건이 붙으면 남긴다."""
     from specpilot.schemas import TestCase
     from specpilot.testgen.quality import redundant_diff
 
@@ -329,7 +329,7 @@ def test_0315_diff_spec_question_gets_verdict_note():
 
 
 def test_0316_every_diff_item_needs_test_or_valid_skip(monkeypatch):
-    """0.3.16: 결정이 없거나, 다른 항목의 테스트를 근거로 건너뛰면 그 항목만 다시 묻는다."""
+    """결정이 없거나, 다른 항목의 테스트를 근거로 건너뛰면 그 항목만 다시 묻는다."""
     from specpilot.llm.usage import UsageRecord
     from specpilot.schemas import DiffSkip, DiffTestResult, Requirement
     from specpilot.testgen import generator

@@ -194,7 +194,7 @@ def test_api_accepts_only_document_without_code_zip(fake_llm, tmp_path, monkeypa
 
 
 def test_llm_facing_requirement_schema_stays_flat():
-    """API 가 'Schema is too complex' 로 거부한 적이 있다(2026-09-18). LLM 출력 스키마는 중첩 객체·선택 필드가 없어야 한다."""
+    """API 가 'Schema is too complex' 로 거부한 적이 있다. LLM 출력 스키마는 중첩 객체·선택 필드가 없어야 한다."""
     from specpilot.schemas import RequirementDraft, RequirementDraftList, draft_to_requirement
 
     schema = RequirementDraftList.model_json_schema()

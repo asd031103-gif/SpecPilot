@@ -29,7 +29,7 @@ def read_document(path: str | Path) -> str:
     else:
         raise ValueError(f"지원하지 않는 문서 형식입니다: {suffix} (지원: {sorted(SUPPORTED)})")
 
-    # [추가] 텍스트가 없는 스캔 PDF·빈 PPTX·빈 문서를 LLM으로 보내지 않는다.
+    # 텍스트가 없는 스캔 PDF·빈 PPTX·빈 문서를 LLM으로 보내지 않는다.
     return _require_meaningful_text(path, text)
 
 
@@ -80,7 +80,7 @@ def _read_docx(path: Path) -> str:
         parts.append(f"[표 {t_index}]")
         for row_index, row in enumerate(table.rows, start=1):
             cells = [c.text.strip().replace("\n", " ") for c in row.cells]
-            # [추가] 요구사항의 source_location에 Word 표 위치를 남길 수 있게 한다.
+            # 요구사항의 source_location에 Word 표 위치를 남길 수 있게 한다.
             if any(cells):
                 parts.append(f"[표 {t_index}, 행 {row_index}]\t" + "\t".join(cells))
     return "\n".join(parts)
@@ -96,7 +96,7 @@ def _read_xlsx(path: Path) -> str:
         for row_index, row in enumerate(ws.iter_rows(values_only=True), start=1):
             cells = ["" if v is None else str(v).strip() for v in row]
             if any(cells):
-                # [추가] Excel 요구사항의 시트·행 출처를 추적할 수 있게 한다.
+                # Excel 요구사항의 시트·행 출처를 추적할 수 있게 한다.
                 parts.append(f"[행 {row_index}]\t" + "\t".join(cells))
     return "\n".join(parts)
 
@@ -160,7 +160,7 @@ def _read_pptx(path: Path) -> str:
 
     마커(화면 위에 붙인 'A', '1' 같은 색 칠한 작은 배지)에는 가장 가까운 글자를 붙인다: "A (옆: 공지사항 목록 > 공지사항 상세)".
     글자만 순서대로 늘어놓으면 마커가 어느 요소를 가리키는지 모델이 순서로 짐작하다 틀린다
-    (2026-11-12: 브레드크럼 옆의 A 를 다른 슬라이드의 'A = 로그아웃' 으로 읽음).
+    (예: 브레드크럼 옆의 A 를 다른 슬라이드의 'A = 로그아웃' 으로 읽음).
     """
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -187,7 +187,7 @@ def _read_pptx(path: Path) -> str:
                 for row_index, row in enumerate(shape.table.rows, start=1):
                     cells = [c.text.strip().replace("\n", " ") for c in row.cells]
                     if any(cells):
-                        # [추가] PPT 표의 행 위치도 source_location 후보로 남긴다.
+                        # PPT 표의 행 위치도 source_location 후보로 남긴다.
                         lines.append(f"[표 행 {row_index}]\t" + "\t".join(cells))
             elif getattr(shape, "has_text_frame", False) and shape.has_text_frame:
                 text = shape.text_frame.text.strip()

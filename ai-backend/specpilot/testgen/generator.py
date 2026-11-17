@@ -1,13 +1,13 @@
 """4단계: Requirement + 체크리스트 -> TestCase 목록 (두 층).
 
 기업 자료: "기획서만 기반으로 테스트를 만드는 것이 아니라 '기획 의도 + 실제 구현 상태' 를 함께 반영".
-0.3.13: 1층(generate_tests)은 판정을 보지 않고 기획서만으로 쓴다. 판정·비고는 후처리 코드가 붙인다.
-0.3.14: 2층(generate_diff_tests)은 판정 뒤 불일치·부분구현 항목만, 판정 이유가 말하는 차이를 드러내는 테스트를 보탠다
+1층(generate_tests)은 판정을 보지 않고 기획서만으로 쓴다. 판정·비고는 후처리 코드가 붙인다.
+2층(generate_diff_tests)은 판정 뒤 불일치·부분구현 항목만, 판정 이유가 말하는 차이를 드러내는 테스트를 보탠다
 (예: 코드가 고정글을 먼저 정렬 → 고정글을 섞은 데이터로 순서 확인). '작성 근거 = 판정 차이' 로 표시해 1층과 구분한다.
 
-0.3.6: 기획서 확인 필요(추출 단계 NEEDS_REVIEW) 이유를 따로 알려 기준을 지어내지 않게 하고,
+기획서 확인 필요(추출 단계 NEEDS_REVIEW) 이유를 따로 알려 기준을 지어내지 않게 하고,
 LLM 출력은 testgen/quality.postprocess 로 판정에 맞춰 정리한다 (추측성 비고 삭제, 중복 제거, 확신도 표시).
-0.3.9: 요구사항에서 검토할 오류·제한 상황을 코드로 골라 알려 주고(실행마다 빠지는 상황이 없게),
+요구사항에서 검토할 오류·제한 상황을 코드로 골라 알려 주고(실행마다 빠지는 상황이 없게),
 테스트가 하나도 없는 체크리스트 항목이 남으면 그 항목만 한 번 더 요청한다.
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ from specpilot.verification.aggregate import spec_review_reason
 
 log = logging.getLogger(__name__)
 
-# 요구사항 글에 이런 말이 있으면 그 오류·제한 상황을 검토하라고 알려 준다 (0.3.9).
+# 요구사항 글에 이런 말이 있으면 그 오류·제한 상황을 검토하라고 알려 준다.
 # 동작을 기획서가 정했으면 오류 테스트, 안 정했으면 기획확인 — 판단은 프롬프트 규칙대로 LLM 이 한다.
 SITUATION_HINTS: tuple[tuple[str, str], ...] = (
     ("필수값 누락", r"필수|입력하지 않|미입력|빈 ?값|입력란|입력 ?항목"),
@@ -71,7 +71,7 @@ def generate_tests(
     items: list[ChecklistItem],
     verifications: list[Verification],
 ) -> tuple[list[TestCase], UsageRecord]:
-    # 0.3.13: 판정(상태·확신도·이유)은 LLM 에 보내지 않는다. 테스트는 기획서 기준이고, 판정·비고는 후처리가 붙인다.
+    # 판정(상태·확신도·이유)은 LLM 에 보내지 않는다. 테스트는 기획서 기준이고, 판정·비고는 후처리가 붙인다.
     # 그래서 틀린 판정이 테스트 내용으로 번지지 않고, 다시 판정해도 테스트를 다시 만들 필요가 없다.
     checklist_view = [{"id": it.id, "category": it.category.value, "description": it.description} for it in items]
     tc_prefix = req.id.replace("REQ-", "TC-", 1) if req.id.startswith("REQ-") else "TC-" + req.id   # REQ-004 -> TC-004, LOGIN-001-2 -> TC-LOGIN-001-2
@@ -89,7 +89,7 @@ def generate_tests(
     result, usage = call_llm("gen_tests", [block], TestCaseList)
     drafts = list(result.test_cases)
 
-    # 0.3.9: 테스트가 하나도 없는 항목이 있으면 그 항목만 한 번 더 요청한다 (11/17: 6개 항목 요구사항에서 2개 누락).
+    # 테스트가 하나도 없는 항목이 있으면 그 항목만 한 번 더 요청한다.
     item_ids = {it.id for it in items}
     covered = {d.checklist_item_id.strip() for d in drafts}
     missing = [it for it in items if it.id not in covered]
@@ -125,11 +125,11 @@ def generate_diff_tests(
     verifications: list[Verification],
     existing: list[TestCase],
 ) -> tuple[list[TestCase], UsageRecord | None]:
-    """2층: 불일치·부분구현 항목에 판정 이유가 말하는 차이를 드러내는 테스트를 항목당 최대 1개 보탠다 (0.3.14).
+    """2층: 불일치·부분구현 항목에 판정 이유가 말하는 차이를 드러내는 테스트를 항목당 최대 1개 보탠다.
 
-    0.3.16: 항목마다 '테스트' 아니면 '건너뜀 + 근거' 를 반드시 내게 한다. 근거는 그 차이를 이미 드러내는 1층 테스트 ID
+    항목마다 '테스트' 아니면 '건너뜀 + 근거' 를 반드시 내게 한다. 근거는 그 차이를 이미 드러내는 1층 테스트 ID
     (같은 항목이어야 함) 또는 '판정 이유가 원문과 맞지 않음'. 결정이 없거나 근거가 틀린 항목만 한 번 더 묻는다.
-    (0.3.14·0.3.15 실측: '필요 없으면 쓰지 않음' 재량 때문에 실행마다 겨냥 항목이 9개씩 바뀌고, 고정글 정렬 함정을 한 번 놓침)
+    ('필요 없으면 쓰지 않음' 재량을 주면 실행마다 겨냥하는 항목이 크게 바뀌어서 이렇게 한다)
     해당 항목이 없으면 LLM 을 부르지 않는다.
     """
     by_item = {v.checklist_item_id: v for v in verifications}

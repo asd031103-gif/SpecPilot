@@ -531,7 +531,7 @@ def _run_body(
         stage_done("verify", result)
 
     # ---- 4. 테스트 생성 (요구사항별 병렬) ----
-    # 1층: 기획서만 보고 (판정 무관). 2층 (0.3.14): 판정이 불일치·부분구현인 항목만, 판정 이유가 말하는 차이를 겨냥.
+    # 1층: 기획서만 보고 (판정 무관). 2층: 판정이 불일치·부분구현인 항목만, 판정 이유가 말하는 차이를 겨냥.
     if "tests" in stages:
         result.test_cases = []
 
@@ -547,7 +547,7 @@ def _run_body(
             result.test_cases.extend(base)
             diffs_of[req.id] = diffs
             _track(usages, req.id)
-        # 0.3.10: 같은 화면에서 요구사항마다 반복된 서버 오류·권한 등 기획 질문을 화면당 하나로 합친다 (1층만)
+        # 같은 화면에서 요구사항마다 반복된 서버 오류·권한 등 기획 질문을 화면당 하나로 합친다 (1층만)
         result.test_cases, merged = merge_screen_questions(
             result.test_cases, {r.id: getattr(r, "screen", "") or "" for r in result.requirements})
         if merged:

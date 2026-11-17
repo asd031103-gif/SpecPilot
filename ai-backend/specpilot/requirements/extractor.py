@@ -76,7 +76,7 @@ def split_document(text: str, max_chars: int = MAX_PART_CHARS) -> list[str]:
     else:
         units = [p.strip() for p in text.split("\n\n") if p.strip()]
 
-    # [추가] 페이지 하나 또는 표 하나가 매우 긴 경우에도 LLM 입력 크기를 제한한다.
+    # 페이지 하나 또는 표 하나가 매우 긴 경우에도 LLM 입력 크기를 제한한다.
     safe_units = [piece for unit in units for piece in _split_oversized_unit(unit, max_chars)]
 
     parts: list[str] = []
@@ -94,7 +94,7 @@ def split_document(text: str, max_chars: int = MAX_PART_CHARS) -> list[str]:
 
 
 def _part_block(index: int, total: int, part: str, source_document: str) -> str:
-    # [추가] 프롬프트가 source_document/source_location을 채울 수 있도록 문서명을 전달한다.
+    # 프롬프트가 source_document/source_location을 채울 수 있도록 문서명을 전달한다.
     return (
         f"[원본 문서: {source_document}]\n"
         f"[기획서 {index}/{total} 부분]\n"
@@ -141,7 +141,7 @@ def extract_requirements(
     호출부가 아직 파일명을 넘기지 않은 경우에도 구조화 출력은 유지하도록 기본값을 둔다.
     batch=True 면 조각들을 Message Batches API 로 한 번에 보낸다 (단가 50%, 결과가 늦게 옴. CLI 전용).
     """
-    # [추가] 스캔 PDF·빈 파일·파싱 실패로 텍스트가 없을 때 조용히 0건 처리하지 않는다.
+    # 스캔 PDF·빈 파일·파싱 실패로 텍스트가 없을 때 조용히 0건 처리하지 않는다.
     if not spec_text or not spec_text.strip():
         raise ValueError("요구사항을 추출할 문서 텍스트가 없습니다. 스캔 PDF는 OCR이 필요할 수 있습니다.")
 
@@ -184,7 +184,7 @@ def extract_requirements(
     for reqs, usage in outputs:          # 문서 순서 유지
         requirements.extend(reqs)
         usages.append(usage)
-    # [추가] LLM이 아무 요구사항도 찾지 못한 결과는 정상 완료가 아니라 검토 대상이다.
+    # LLM이 아무 요구사항도 찾지 못한 결과는 정상 완료가 아니라 검토 대상이다.
     if not requirements:
         raise ValueError("요구사항이 0건 추출되었습니다. 문서 내용·프롬프트·OCR 결과를 확인하세요.")
     _unique_ids(requirements)

@@ -1,15 +1,15 @@
-"""테스트 케이스 후처리와 품질 점검 (0.3.6, 0.3.7·0.3.8 보강).
+"""테스트 케이스 후처리와 품질 점검.
 
 후처리(postprocess)는 LLM 이 만든 테스트를 판정 결과에 맞춰 정리한다. LLM 호출 없음.
   - 판정이 '구현' 인 항목의 테스트 비고는 '검토 메모' 로 옮긴다. 비고(=판정 근거)와 판정이 서로 모순되지 않게 하고,
     테스트 단계가 찾은 차이는 버리지 않고 판정 재검토 후보로 남긴다. 추측성 문구(브라우저에 따라 다를 수 있음)는 지운다.
   - 미구현 후보·불일치·부분구현인데 비고가 비면 판정 이유를 옮긴다.
   - 판정 확신도가 low 면 비고에 표시한다 (틀린 판정이 사양서로 퍼지는 것을 사람에게 알린다).
-  - 같은 입력·같은 기대 결과의 중복 테스트를 지운다. 0.3.7: 표현만 다른 것(따옴표 안 문구가 같음)과 같은 기획 질문도.
+  - 같은 입력·같은 기대 결과의 중복 테스트를 지운다. 표현만 다른 것(따옴표 안 문구가 같음)과 같은 기획 질문도.
     단, 다른 체크리스트 항목을 확인하는 테스트는 남긴다 (항목 커버리지 보호).
-  - 0.3.7: 기대 결과가 오류 처리가 아닌 '오류' 테스트는 '정상' 으로, 틀린 항목 ID 는 낱말이 겹치는 항목으로, 요구사항당 5개 상한.
+  - 기대 결과가 오류 처리가 아닌 '오류' 테스트는 '정상' 으로, 틀린 항목 ID 는 낱말이 겹치는 항목으로, 요구사항당 5개 상한.
 
-품질 점검(quality_report)은 result.json 하나의 테스트 품질 지표를 센다. 예전(0.3.5) 결과에도 쓸 수 있다.
+품질 점검(quality_report)은 result.json 하나의 테스트 품질 지표를 센다. 예전 형식의 결과에도 쓸 수 있다.
 """
 from __future__ import annotations
 
@@ -30,11 +30,11 @@ _TYPE_ALIASES = {"정상": "정상", "positive": "정상", "오류": "오류", "
                  "경계": "경계", "경계값": "경계", "boundary": "경계", "기획확인": "기획확인", "기획 확인": "기획확인"}
 NOT_IMPLEMENTED_NOTE = "현재 코드에 구현 없음"
 LOW_CONFIDENCE_NOTE = "(판정 확신도 낮음 — 코드 직접 확인 필요)"
-BASIS_DIFF = "판정 차이"   # 0.3.14: 2층 테스트 (판정 이유를 보고 차이를 겨냥). 1층은 빈 값(= 기획서)
+BASIS_DIFF = "판정 차이"   # 2층 테스트 (판정 이유를 보고 차이를 겨냥). 1층은 빈 값(= 기획서)
 DIFF_VERDICTS = ("불일치", "부분구현")
 STALE_DIFF_NOTE = "판정이 바뀌어 이 테스트의 근거가 없어짐 — 판정 차이 테스트 다시 생성 필요"
 SPEC_REVIEW_EXPECTED = "기획서에 기준이 없어 판정 불가 — 기획 확정 후 기대 결과 작성"
-# 화면 공통으로 한 번만 물으면 되는 상황 (0.3.10). 같은 화면의 요구사항마다 같은 질문이 반복되던 문제 (11/17: 서버 오류 질문 46개)
+# 화면 공통으로 한 번만 물으면 되는 상황. 같은 화면의 요구사항마다 같은 질문이 반복되는 것을 막는다
 SCREEN_LEVEL_PERSPECTIVES = ("API·서버 실패", "외부 서비스·네트워크 실패", "권한 없는 접근", "조회 결과 없음", "첨부파일 용량 초과")
 
 
@@ -70,7 +70,7 @@ def normalize_perspective(raw: str) -> str:
     return ""
 
 
-# 0.3.12: 관점이 비면 글로 추정한다 (자동 추가 기획확인, LLM 이 비운 경우). 앞에 있는 것이 먼저.
+# 관점이 비면 글로 추정한다 (자동 추가 기획확인, LLM 이 비운 경우). 앞에 있는 것이 먼저.
 _PERSPECTIVE_GUESS: tuple[tuple[str, re.Pattern], ...] = (
     ("첨부파일 용량 초과", re.compile(r"용량|MB|파일 ?크기")),
     ("권한 없는 접근", re.compile(r"권한|비로그인|로그인하지 않|관리자만")),
@@ -97,7 +97,7 @@ def normalize_type(raw: str) -> str:
     return t if t in TEST_TYPES else ""
 
 
-MAX_PER_REQUIREMENT = 5   # 단, 체크리스트 항목이 더 많으면 항목 수까지 (0.3.9)
+MAX_PER_REQUIREMENT = 5   # 단, 체크리스트 항목이 더 많으면 항목 수까지
 _QUOTED = re.compile(r"['‘’\"“”]([^'‘’\"“”]{4,})['‘’\"“”]")
 _TOKEN = re.compile(r"[가-힣A-Za-z0-9]{2,}")
 _STEM_NOISE = re.compile(r"포커스 ?아웃 ?(시|즉시|후)?|즉시|화면에|입력란에|해당|된다|한다|표시된다|표시됨")
@@ -142,7 +142,7 @@ def _cap(tests: list[TestCase], stats: Counter, n_items: int = 0) -> list[TestCa
 
 
 def verdict_note(v: Verification | None) -> str:
-    """0.3.13: 테스트 비고는 판정에서 코드로 만든다 (LLM 은 판정을 보지 않는다)."""
+    """테스트 비고는 판정에서 코드로 만든다 (LLM 은 판정을 보지 않는다)."""
     if v is None:
         return ""
     verdict = v.status.value
@@ -154,16 +154,16 @@ def verdict_note(v: Verification | None) -> str:
     return note
 
 
-# 0.3.15: 강조만 하는 말. 2층 테스트가 1층과 같은 문구를 이 말들만 덧붙여 다시 확인하면 군더더기다
+# 강조만 하는 말. 2층 테스트가 1층과 같은 문구를 이 말들만 덧붙여 다시 확인하면 군더더기다
 _EMPHASIS = frozenset("""정확히 그대로 화면에 화면 화면상 문구가 문구로 메시지가 메시지로 라는 이라는 표시된다 표시되어야 출력된다 출력
 나타난다 보인다 아님 아닌 같은 통합 다른 상에 수정 에러 오류 메시지 문구 해당 반드시 한다""".split())
 _WORD = re.compile(r"[가-힣A-Za-z0-9]{2,}")
 
 
 def redundant_diff(diff: TestCase, base: list[TestCase]) -> bool:
-    """0.3.15: 2층 테스트가 같은 항목·같은 유형의 1층 테스트와 같은 인용 문구를 확인하고, 기대 결과에 강조 말 말고 새 조건이 없으면 True.
+    """2층 테스트가 같은 항목·같은 유형의 1층 테스트와 같은 인용 문구를 확인하고, 기대 결과에 강조 말 말고 새 조건이 없으면 True.
 
-    11/17 0.3.14: 판정 이유가 '문구가 다름' 이면 1층이 이미 그 문구를 확인하는데 2층이 '정확히 …' 로 다시 쓴 것이 6건.
+    예: 판정 이유가 '문구가 다름' 이면 1층이 이미 그 문구를 확인하는데 2층이 '정확히 …' 로 다시 쓰는 경우.
     '포커스 아웃 즉시', '사용자 눈에 보이는 영역' 처럼 조건이 붙은 것은 남긴다.
     """
     quoted = set(_QUOTED.findall(diff.expected))
@@ -179,7 +179,7 @@ def redundant_diff(diff: TestCase, base: list[TestCase]) -> bool:
 
 
 def attach_verdicts(tests: list[TestCase], verifications: list[Verification], stats: Counter | None = None) -> list[TestCase]:
-    """0.3.13: 테스트에 지금의 판정과 비고를 붙인다. 테스트 생성 때, 그리고 판정이 바뀐 뒤 불러올 때·엑셀로 낼 때 부른다.
+    """테스트에 지금의 판정과 비고를 붙인다. 테스트 생성 때, 그리고 판정이 바뀐 뒤 불러올 때·엑셀로 낼 때 부른다.
 
     테스트 내용(기대 결과 등)은 기획서만 보고 만들었으므로 판정을 다시 해도 테스트를 다시 만들 필요가 없다.
     기획확인 테스트의 비고는 건드리지 않는다 (예전 결과에서 기획서 문제를 설명한 비고).
@@ -189,22 +189,22 @@ def attach_verdicts(tests: list[TestCase], verifications: list[Verification], st
         v = by_item.get(t.checklist_item_id)
         t.verdict = v.status.value if v else ""
         if getattr(t, "basis", "") == BASIS_DIFF and t.verdict and t.verdict not in DIFF_VERDICTS:
-            t.note = STALE_DIFF_NOTE   # 0.3.14: 다시 판정해 차이가 없어졌다 (1층은 그대로 유효)
+            t.note = STALE_DIFF_NOTE   # 다시 판정해 차이가 없어졌다 (1층은 그대로 유효)
         elif t.test_type != "기획확인" or getattr(t, "basis", "") == BASIS_DIFF:
-            t.note = verdict_note(v)   # 0.3.15: 2층 기획확인도 왜 생겼는지(판정 이유)를 비고에 남긴다
+            t.note = verdict_note(v)   # 2층 기획확인도 왜 생겼는지(판정 이유)를 비고에 남긴다
         if stats is not None and t.note:
             stats["판정 비고 붙임"] += 1
     return tests
 
 
 def _own_perspective(spec_review: str) -> str:
-    """자동 추가 기획확인의 관점. 화면 공통 관점이면 화면 단위로 합쳐져 사라지므로 피한다 (0.3.11 보장 유지)."""
+    """자동 추가 기획확인의 관점. 화면 공통 관점이면 화면 단위로 합쳐져 사라지므로 피한다."""
     p = guess_perspective(spec_review, "기획확인")
     return "정상 입력" if p in SCREEN_LEVEL_PERSPECTIVES else p
 
 
 def _input_or_none(raw: str) -> str:
-    """0.3.12: 입력이 없는 테스트(화면 표시 등)는 빈칸 대신 '없음' 으로 적는다."""
+    """입력이 없는 테스트(화면 표시 등)는 빈칸 대신 '없음' 으로 적는다."""
     r = (raw or "").strip()
     return "없음" if r in ("", "-", "N/A", "n/a", "해당 없음") else raw
 
@@ -218,11 +218,11 @@ def postprocess(
 ) -> tuple[list[TestCase], Counter]:
     """LLM 초안 -> 저장할 TestCase. 바꾼 내용을 Counter 로 돌려준다 (로그·실험용).
 
-    0.3.13: LLM 은 판정을 보지 않고 기획서만으로 테스트를 쓴다. 판정·비고는 마지막에 attach_verdicts 가 코드로 붙인다
+    LLM 은 판정을 보지 않고 기획서만으로 테스트를 쓴다. 판정·비고는 마지막에 attach_verdicts 가 코드로 붙인다
     (verifications 가 비어 있으면 빈 채로 두고, 판정 뒤 불러올 때 붙는다).
 
-    spec_review (0.3.8): 추출 단계의 '기획서 확인 필요' 이유. 있는데 LLM 이 기획확인 테스트를 하나도 만들지 않았으면
-    그 이유로 기획확인 테스트를 하나 붙인다 — 프롬프트만으로는 실행마다 흔들려서(11/17 NOTICE-002-D) 코드로 보장한다.
+    spec_review: 추출 단계의 '기획서 확인 필요' 이유. 있는데 LLM 이 기획확인 테스트를 하나도 만들지 않았으면
+    그 이유로 기획확인 테스트를 하나 붙인다 — 프롬프트만으로는 실행마다 흔들려서 코드로 보장한다.
     """
     item_ids = [it.id for it in items]
     stats: Counter = Counter()
@@ -230,10 +230,10 @@ def postprocess(
     questions: set[tuple[str, str]] = set()
     for d in drafts:
         test_type = normalize_type(d.test_type)
-        if not test_type:   # 0.3.11: 빈 유형은 기대 결과로 채운다 (오류 처리 말이 있으면 오류, 아니면 정상)
+        if not test_type:   # 빈 유형은 기대 결과로 채운다 (오류 처리 말이 있으면 오류, 아니면 정상)
             test_type = "오류" if ERROR_WORDS.search(d.expected) else "정상"
             stats["유형 없음 → 채움"] += 1
-        # 0.3.7: 같은 입력에 사실상 같은 기대 결과면 중복 (문장이 조금 달라도), 같은 기획 질문도 한 번만
+        # 같은 입력에 사실상 같은 기대 결과면 중복 (문장이 조금 달라도), 같은 기획 질문도 한 번만
         # 단, 다른 체크리스트 항목을 확인하는 테스트면 남긴다 (항목 커버리지를 깎지 않는다)
         item_hint = d.checklist_item_id.strip()
         if any(_norm(d.input) == _norm(t.input)
@@ -249,7 +249,7 @@ def postprocess(
                 stats["같은 기획 질문 제거"] += 1
                 continue
             questions.add(key)
-        # 0.3.7: 기대 결과가 오류 처리가 아니면 '오류' 가 아니라 '정상'
+        # 기대 결과가 오류 처리가 아니면 '오류' 가 아니라 '정상'
         if test_type == "오류" and not ERROR_WORDS.search(d.expected):
             test_type = "정상"
             stats["오류 -> 정상 유형 정정"] += 1
@@ -269,8 +269,8 @@ def postprocess(
             spec_question=d.spec_question.strip() if test_type == "기획확인" else "",
             review_memo="", verdict="",
         ))
-    # 0.3.11: 서버 오류·권한 같은 화면 공통 질문은 기획서 확인 필요 사항(원문 잘림·오기·기준값 없음)에 대한 답이 아니고,
-    # 화면 단위로 합쳐지면 사라질 수 있다 (11/17 LOGIN-003-2, NOTICE-002-D). 그 밖의 기획확인이 있어야 처리된 것으로 본다.
+    # 서버 오류·권한 같은 화면 공통 질문은 기획서 확인 필요 사항(원문 잘림·오기·기준값 없음)에 대한 답이 아니고,
+    # 화면 단위로 합쳐지면 사라질 수 있다. 그 밖의 기획확인이 있어야 처리된 것으로 본다.
     if spec_review.strip() and not any(t.test_type == "기획확인" and t.perspective not in SCREEN_LEVEL_PERSPECTIVES for t in out):
         first = items[0].id if items else ""
         out.append(TestCase(
@@ -329,7 +329,7 @@ def merge_screen_questions(tests: list[TestCase], screen_of: dict[str, str] | No
 
 
 def quality_report(result: dict) -> dict:
-    """result.json(dict) 의 테스트 품질 지표. 0.3.5 결과(유형·항목 연결 없음)에도 동작한다."""
+    """result.json(dict) 의 테스트 품질 지표. 유형·항목 연결이 없는 예전 결과에도 동작한다."""
     tcs = result.get("test_cases", [])
     checklist = result.get("checklist", [])
     ver = {v["checklist_item_id"]: v for v in result.get("verifications", [])}
@@ -379,7 +379,7 @@ def quality_report(result: dict) -> dict:
         "그중 기획확인 테스트 있음": sum(1 for r in spec_review if any(t.get("test_type") == "기획확인" for t in by_req.get(r, []))),
     }
     diffs = [t for t in tcs if t.get("basis") == BASIS_DIFF]
-    if diffs:   # 0.3.14 2층
+    if diffs:   # 2층
         diff_items = {c["id"] for c in checklist if ver.get(c["id"], {}).get("status") in DIFF_VERDICTS}
         report["판정 차이 테스트"] = len(diffs)
         report["그중 차이 항목 커버"] = f"{len({t.get('checklist_item_id') for t in diffs} & diff_items)}/{len(diff_items)}"
@@ -399,7 +399,7 @@ def quality_report(result: dict) -> dict:
         if reqs:
             have = {(t["requirement_id"], t.get("perspective")) for t in tcs}
             screen_of = {r["id"]: r.get("screen", "") for r in reqs}
-            # 화면 공통 질문은 같은 화면의 모든 요구사항을 덮는다 (0.3.10 합치기)
+            # 화면 공통 질문은 같은 화면의 모든 요구사항을 덮는다
             screen_asked = {(screen_key(t["requirement_id"], screen_of.get(t["requirement_id"], "")), t.get("perspective"))
                             for t in tcs if t.get("test_type") == "기획확인"}
             gaps = Counter()

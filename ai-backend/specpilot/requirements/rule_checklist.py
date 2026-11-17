@@ -15,13 +15,12 @@
      - 한쪽에만 부정어(않·아니·불일치·없 등)가 있으면 반대 경우라서 지우지 않는다
   3. 빠진 문구 채우기
      - 원문의 error-msg:, msg:, 따옴표 문구가 어느 항목에도 없으면 넣는다
-       (추출이 팝업 문구를 칸에 옮기지 않고 원문에만 남긴 경우. Claude 추출 2건, Qwen 4회차 7건 실측)
+       (추출이 팝업 문구를 칸에 옮기지 않고 원문에만 남긴 경우)
      - 문구 없이 "에러 메시지를 표시한다" 라고만 쓴 항목이 있으면 새 항목 대신 그 항목 뒤에 문구를 붙인다
      - 같은 기획서 행에서 나뉜 요구사항(3-1, 3-2, 3-3)은 함께 보고, 오류를 다루는 요구사항에 붙인다
 
-AI(Sonnet) 체크리스트 대신 이것을 쓴다 (팀 결정, 2026-11-13 회의). 같은 Claude 요구사항 113개로 판정 정답지 19/19
-(Sonnet 체크리스트 18/19), 추출 값 정답지 51/51 로 같거나 나았고, 체크리스트 비용 약 $0.90 이 0 이 된다.
-예전 방식은 SPECPILOT_CHECKLIST_MODE=ai 로 쓸 수 있다 (requirements/checklist.py).
+AI 체크리스트 대신 이것이 기본이다. 비교해 보니 판정 정확도가 AI 체크리스트와 같거나 나았고, 체크리스트 비용이 0 이 된다.
+AI 방식은 SPECPILOT_CHECKLIST_MODE=ai 로 쓸 수 있다 (requirements/checklist.py).
 """
 
 from __future__ import annotations
@@ -37,7 +36,7 @@ PRIORITY = {"ERROR": 0, "LOGIC": 1, "DATA": 1, "API": 2}
 _IGNORE = re.compile(r"[\s.,·:;!?\"'“”‘’()\[\]{}<>~\-–—/]+")
 _QUOTED = re.compile(r"[\"“'‘]([^\"”'’]{4,})[\"”'’]")
 # 문구는 다음 번호('2)', '(1)')·'*'·'['·두 칸 공백 앞에서 끊는다. 두 문장짜리 문구('…입니다. …확인해주세요.')가 있어 마침표로는 못 끊고,
-# 추출 결과의 원문은 공백이 한 칸으로 줄어 있어 두 칸 공백만으로도 못 끊는다 (2026-11-12 실측)
+# 추출 결과의 원문은 공백이 한 칸으로 줄어 있어 두 칸 공백만으로도 못 끊는다
 _MSG_END = r"(?=\s{2,}|\s*\*|\s*\[|\s*\(\d\)|\s+\d\)|\s*$)"
 _ERROR_MSG = re.compile(r"error-msg\s*:\s*([^*\n]+?)" + _MSG_END)
 _MSG = re.compile(r"(?<![a-z-])msg\s*:\s*([^*\n\[]+?)" + _MSG_END)
@@ -88,7 +87,7 @@ def candidates(req: dict) -> list[dict]:
     rules = [r.strip() for r in x.get("business_rules") or [] if r and r.strip()]
     excs = [e.strip() for e in x.get("exception_cases") or [] if e and e.strip()]
     action, result = (req.get("action") or "").strip(), (req.get("expected_result") or "").strip()
-    # 동작 문장은 규칙과 겹쳐도 뺄 수 없다: 이동할 화면 ID(LOGIN-001 등)가 동작에만 있는 경우가 많다 (2026-11-11 실측)
+    # 동작 문장은 규칙과 겹쳐도 뺄 수 없다: 이동할 화면 ID(LOGIN-001 등)가 동작에만 있는 경우가 많다
     main = f"{action} → {result}" if action and result else (action or result)
     out = [{"category": "API", "description": main, "from": "동작+결과"}] if main else []
     out += [{"category": "LOGIC", "description": r, "from": "업무 규칙"} for r in rules]
@@ -101,7 +100,7 @@ def why_redundant(a: dict, b: dict) -> str:
     sa, sb = squash(a["description"]), squash(b["description"])
     if not sa:
         return "빈 항목"
-    # 다른 글자 수로 본다. 비율(0.85)로 보면 '시작일'↔'종료일', '일치하면 성공'↔'일치하지 않으면 실패' 까지 같다고 봤다 (2026-11-11 실측)
+    # 다른 글자 수로 본다. 비율(0.85)로 보면 '시작일'↔'종료일', '일치하면 성공'↔'일치하지 않으면 실패' 까지 같다고 본다
     # 양쪽 글자를 다 센다 ('시작'→'종료' 는 4자). 한쪽만 세면 2자라 같은 문장으로 봤다.
     diff = sum((i2 - i1) + (j2 - j1) for tag, i1, i2, j1, j2 in SequenceMatcher(None, sa, sb).get_opcodes() if tag != "equal")
     if diff <= 2:
@@ -113,7 +112,7 @@ def why_redundant(a: dict, b: dict) -> str:
         return ""
     fa, fb = facts(a["description"]), facts(b["description"])
     # 핵심 값이 같아도 둘 다 조건이 붙은 같은 종류 항목이면 다른 검사일 수 있다
-    # ('자릿수 미달이면 X 오류' 와 '조합 규칙 위반이면 X 오류' 는 같은 문구를 쓰는 다른 검사, 2026-11-11 실측)
+    # ('자릿수 미달이면 X 오류' 와 '조합 규칙 위반이면 X 오류' 는 같은 문구를 쓰는 다른 검사)
     if fa and fa <= fb and len(sa) <= len(sb) * 1.5 and (a["category"] != b["category"] or message_only(a["description"])):
         return "핵심 값(" + ", ".join(sorted(fa))[:40] + ")이 다른 항목에 다 있음"
     if (a["category"] == "LOGIC" and b["category"] == "ERROR" and negated(a["description"]) == negated(b["description"])
@@ -163,7 +162,7 @@ def build(result: dict) -> tuple[list[dict], dict]:
     checklist, log = [], {"dropped": [], "added": []}
     built = [(req, *dedupe(candidates(req))) for req in result["requirements"]]
     # 같은 행에서 나뉜 요구사항(3-1, 3-2, 3-3)은 원문을 함께 쓴다. 문구가 형제 요구사항 항목에 있으면 보충하지 않는다
-    # (안 그러면 '가림 표시' 요구사항에까지 오류 문구가 붙는다, 2026-11-12 실측)
+    # (안 그러면 '가림 표시' 요구사항에까지 오류 문구가 붙는다)
     row_text: dict[str, str] = {}
     for req, items, _ in built:
         row_text[row_key(req["id"])] = row_text.get(row_key(req["id"]), "") + squash(" ".join(it["description"] for it in items))
@@ -179,7 +178,7 @@ def build(result: dict) -> tuple[list[dict], dict]:
             target = next((s for s in siblings[key] if any(it["category"] == "ERROR" or "메시지" in it["description"] for it in s[1])),
                           (req, items, dropped))
             row_text[key] += squash(msg)
-            # 문구 없이 "메시지를 표시한다" 라고만 쓴 항목이 있으면 거기에 문구를 붙인다. 새 항목을 만들면 같은 말이 두 번 된다 (2026-11-12 실측)
+            # 문구 없이 "메시지를 표시한다" 라고만 쓴 항목이 있으면 거기에 문구를 붙인다. 새 항목을 만들면 같은 말이 두 번 된다
             bare = [(s[0]["id"], it) for s in siblings[key] for it in s[1]
                     if "메시지" in it["description"] and not _QUOTED.search(it["description"])]
             if bare:

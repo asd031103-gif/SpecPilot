@@ -63,7 +63,7 @@ def source_locations(result: RunResult) -> dict[str, str]:
 def tc_evidence(result: RunResult) -> dict[str, str]:
     """테스트 ID -> 이 테스트가 확인하는 코드 위치 (판정 근거, 파일:줄).
 
-    확인 항목 ID 가 있으면 그 항목의 판정 근거, 없으면(0.3.5 결과 등) 요구사항 전체 항목의 근거를 '(요구사항 전체)' 로 표시한다.
+    확인 항목 ID 가 있으면 그 항목의 판정 근거, 없으면(예전 결과) 요구사항 전체 항목의 근거를 '(요구사항 전체)' 로 표시한다.
     """
     by_item = {v.checklist_item_id: v for v in result.verifications}
     out: dict[str, str] = {}
@@ -78,10 +78,10 @@ def tc_evidence(result: RunResult) -> dict[str, str]:
 
 
 def build_workbook(result: RunResult) -> Workbook:
-    attach_verdicts(result.test_cases, result.verifications)   # 0.3.13: 다시 판정한 뒤에도 테스트의 판정·비고가 지금 판정을 따른다
+    attach_verdicts(result.test_cases, result.verifications)   # 다시 판정한 뒤에도 테스트의 판정·비고가 지금 판정을 따른다
     wb = Workbook()
 
-    # 테스트 한 줄에서 기획서 위치 → 요구사항 → 확인 항목 → 현재 판정 → 근거 코드를 모두 따라갈 수 있게 한다 (0.3.6).
+    # 테스트 한 줄에서 기획서 위치 → 요구사항 → 확인 항목 → 현재 판정 → 근거 코드를 모두 따라갈 수 있게 한다.
     ws = wb.active
     ws.title = "테스트 사양서"
     where = source_locations(result)

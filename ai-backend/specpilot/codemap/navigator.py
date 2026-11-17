@@ -7,7 +7,7 @@
 화면 고르기는 ScreenSelector 로 바꿔 끼울 수 있다. 나중에 임베딩 유사도로 후보를 좁히는 방식을 넣을 자리다.
 고른 화면의 기본 코드(화면 자체 = 템플릿·페이지 컴포넌트, Spring 은 그 화면을 여는 GET 핸들러)는 컴포넌트 선택에서 빠져도 항상 넣는다.
 화면은 맞게 골랐는데 컴포넌트 단계에서 그 화면 코드를 하나도 안 고르면, 화면을 열 때 도는 서버 처리(예: 상세 조회 시 조회수 +1)를
-판정자가 못 보기 때문이다 (2026-10-06 실측: NOTICE-001-1-2).
+판정자가 못 보기 때문이다.
 LLM 이 화면을 하나도 고르지 않으면 빈 선택을 돌려준다 (판정 단계가 '확인필요' 로 둔다. 코드가 없다고 미구현으로 단정하지 않는다).
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ def name_index(pairs: list[tuple[str, str]]) -> dict[str, str]:
 
 def resolve_key(key: str, keys: dict[str, str], names: dict[str, str]) -> str | None:
     """LLM 이 고른 키 -> 노드 ID. 목록 키(S3) 대신 이름·경로(mypage/index, /mypage)로 답한 것도 받는다.
-    Haiku 5.5 는 화면 고르기 답의 16% 를 이름으로 썼다 (2026-10-30 실측). 버리면 '화면을 못 찾음' 으로 끝난다."""
+    저렴한 모델은 목록 키 대신 이름으로 답하는 경우가 꽤 있어서, 버리면 '화면을 못 찾음' 으로 끝난다."""
     return keys.get(clean_key(key)) or names.get(key.strip())
 
 

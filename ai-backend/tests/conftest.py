@@ -324,7 +324,7 @@ class FakeMessages:
                     for n, item_id in enumerate(item_ids, start=1)
                 ]
             }
-        if schema == "DiffTestResult":   # 0.3.16 2층: 가짜는 테스트 없이 건너뜀만
+        if schema == "DiffTestResult":   # 2층: 가짜는 테스트 없이 건너뜀만
             return {"test_cases": [], "skipped": []}
         raise AssertionError(f"알 수 없는 스키마: {schema}")
 

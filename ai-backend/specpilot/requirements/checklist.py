@@ -33,7 +33,7 @@ def _normalize_item(item: ChecklistItem, requirement_id: str, index: int) -> Che
 
     if not description:
         raise ChecklistQualityError(f"{requirement_id}: 체크리스트 설명이 비어 있습니다.")
-    # [수정] LLM이 만든 ID는 신뢰하지 않고, 순서대로 유일한 ID를 부여한다.
+    # LLM이 만든 ID는 신뢰하지 않고, 순서대로 유일한 ID를 부여한다.
     return ChecklistItem(
         id=f"{requirement_id}-C{index}",
         requirement_id=requirement_id,

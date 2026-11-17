@@ -24,8 +24,7 @@ def aggregate_status(verifications: list[Verification]) -> Status:
     if all(s == Status.NOT_FOUND for s in statuses):
         return Status.NOT_FOUND
     if Status.NOT_FOUND in statuses:
-        # 0.3.6: 일부라도 구현(구현·부분구현)이 있어야 부분구현. 미구현 후보 + 확인필요만 있으면 구현된 것이 없으니 미구현 후보.
-        # (예전 규칙은 이 경우도 부분구현으로 묶었다 — 10/7 실험의 '집계 v2' 수정, LOGIN-001-2)
+        # 일부라도 구현(구현·부분구현)이 있어야 부분구현. 미구현 후보 + 확인필요만 있으면 구현된 것이 없으니 미구현 후보.
         if any(s in (Status.IMPLEMENTED, Status.PARTIAL) for s in statuses):
             return Status.PARTIAL
         return Status.NOT_FOUND

@@ -134,7 +134,7 @@ def normalize_requirements(requirements: list[Requirement]) -> list[Requirement]
                 req_id = f"{base_id}-{suffix}"
             seen[base_id] = suffix
         used_ids.add(req_id)
-        # [수정] model_copy(update=...)는 Pydantic 재검증을 건너뛴다.
+        # model_copy(update=...)는 Pydantic 재검증을 건너뛴다.
         # 공백만 있던 값이 normalize_text() 후 빈 값이 되는 경우도 막기 위해
         # Requirement 생성자로 다시 검증한다.
         normalized.append(
@@ -144,7 +144,7 @@ def normalize_requirements(requirements: list[Requirement]) -> list[Requirement]
                     "feature": normalize_text(requirement.feature),
                     "condition": normalize_text(requirement.condition),
                     "action": normalize_text(requirement.action),
-                    # [추가] 새 요구사항 필드도 원문과 같은 정리 규칙을 적용한다.
+                    # 새 요구사항 필드도 원문과 같은 정리 규칙을 적용한다.
                     "business_rules": normalize_text_list(requirement.business_rules),
                     "expected_result": normalize_text(requirement.expected_result),
                     "exception_cases": normalize_text_list(requirement.exception_cases),

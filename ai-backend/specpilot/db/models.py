@@ -165,14 +165,14 @@ class TestCaseRow(Base):
     input: Mapped[str] = mapped_column(Text)
     expected: Mapped[str] = mapped_column(Text)
     note: Mapped[str] = mapped_column(Text, default="")
-    # 0.3.6 (기존 DB 에는 session._add_missing_columns 가 열을 붙인다)
+    # (기존 DB 에는 session._add_missing_columns 가 열을 붙인다)
     checklist_item_id: Mapped[str] = mapped_column(String(80), default="")
     test_type: Mapped[str] = mapped_column(String(20), default="")
     perspective: Mapped[str] = mapped_column(String(40), default="")
     spec_question: Mapped[str] = mapped_column(Text, default="")
     review_memo: Mapped[str] = mapped_column(Text, default="")
     verdict: Mapped[str] = mapped_column(String(20), default="")
-    basis: Mapped[str] = mapped_column(String(20), default="")   # 0.3.14 작성 근거: 빈 값 = 기획서, '판정 차이'
+    basis: Mapped[str] = mapped_column(String(20), default="")   # 작성 근거: 빈 값 = 기획서, '판정 차이'
 
     project: Mapped[Project] = relationship(back_populates="test_cases")
 
