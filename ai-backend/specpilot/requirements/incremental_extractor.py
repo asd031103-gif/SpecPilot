@@ -40,11 +40,11 @@ class IncrementalExtractionResult:
     requirements: list[Requirement]
     usages: list[UsageRecord]
     diff: DocumentDiff
-    reused_ids: list[str]
+    reused_ids: list[str]  # 변경 없는 슬라이드 및 수정 슬라이드 안의 동일한 요구사항
     extracted_ids: list[str]
     removed_ids: list[str]  # 이전 결과에서 무효화할 ID (수정/삭제 모두 포함)
     deleted_ids: list[str]  # 실제 삭제된 문서 단위에 속한 ID
-    replaced_ids: list[str]  # 수정된 문서 단위에 속했던 ID
+    replaced_ids: list[str]  # 수정 단위 안에서 실제 교체·제외된 기존 ID
 
 
 def _location_keys(location: str) -> set[tuple[str, int]]:
@@ -149,8 +149,47 @@ def group_previous_requirements(diff: DocumentDiff, previous_requirements: list[
 
 
 def _identity_text(value: str) -> str:
-    """요구사항의 명백한 동일성만 확인할 때 사용하는 공백 정규화."""
+    """불필요한 공백·대소문자 차이만 제거한다. 숫자와 업무 규칙은 유지한다."""
     return " ".join(value.split()).casefold()
+
+
+def _requirement_signature(req: Requirement) -> tuple:
+    """ID·슬라이드 번호와 무관한 요구사항 내용의 보수적인 지문.
+
+    원문은 같아도 업무 규칙 등이 달라지면 다른 요구사항으로 취급한다.
+    의미가 유사하다는 이유만으로 동일 항목으로 추측하지 않는다.
+    """
+    return (
+        _identity_text(req.feature),
+        _identity_text(req.original_text),
+        _identity_text(req.condition),
+        _identity_text(req.action),
+        tuple(_identity_text(x) for x in req.business_rules),
+        _identity_text(req.expected_result),
+        tuple(_identity_text(x) for x in req.exception_cases),
+        str(req.requirement_type),
+        _identity_text(req.screen),
+    )
+
+
+def _exact_matches(old_reqs: list[Requirement], new_reqs: list[Requirement]) -> dict[int, Requirement]:
+    """수정된 단위 내에서 내용이 확실히 같은 요구사항만 1:1 매칭한다.
+
+    LLM이 ID를 바꿔도 일치한다. 양쪽 중 어느 한편에 같은 내용이
+    여러 번 나오면 모호하므로 자동 매칭하지 않는다.
+    반환: 새 요구사항 인덱스 -> 기존 Requirement
+    """
+    old_by_sig: dict[tuple, list[Requirement]] = {}
+    new_by_sig: dict[tuple, list[int]] = {}
+    for req in old_reqs:
+        old_by_sig.setdefault(_requirement_signature(req), []).append(req)
+    for i, req in enumerate(new_reqs):
+        new_by_sig.setdefault(_requirement_signature(req), []).append(i)
+    return {
+        indices[0]: old_by_sig[sig][0]
+        for sig, indices in new_by_sig.items()
+        if len(indices) == 1 and len(old_by_sig.get(sig, [])) == 1
+    }
 
 
 def _resolve_new_ids(
@@ -159,62 +198,54 @@ def _resolve_new_ids(
     extracted: dict[tuple[str, int], tuple[list[Requirement], list]],
     previous_requirements: list[Requirement],
 ) -> dict[tuple[str, int], list[Requirement]]:
-    """기존 ID를 예약하고 신규 ID의 충돌을 해소한다.
+    """변경 단위 안의 *동일한 요구사항*에는 기존 ID를, 나머지는 충돌 없는 ID를 부여한다.
 
-    수정 슬라이드의 같은 ID/기능/원문이 *모두* 같을 때만 이전 ID를 승계한다.
-    문구가 변했을 때 같은 요구사항인지는 추측하지 않으며 새 ID를 부여한다.
-    이전 버전의 ID도 예약해 삭제/교체된 ID가 우연히 다시 쓰이지 않도록 한다.
+    모든 이전 ID를 예약한다. 확실히 동일한 항목만 ID를 승계하고,
+    수정된 항목인지 판별하기 어려운 경우 신규 ID로 보수적으로 처리한다.
     """
     reserved = {req.id for req in previous_requirements}
     used: set[str] = set()
     out: dict[tuple[str, int], list[Requirement]] = {}
-    # LLM이 한 슬라이드에 중복 ID를 출력하거나 다른 슬라이드와 충돌할 수 있다.
-    # 재사용/신규 ID를 먼저 결정한 뒤 원자 요구사항의 참조를 갱신한다.
     for change in diff.changes:
         if change.status not in ("added", "modified") or change.new is None:
             continue
         key = _key(change.new)
         old_reqs = previous_by_unit.get(_key(change.old), []) if change.old is not None else []
-        matching = {r.id: r for r in old_reqs}
+        raw_reqs = extracted[key][0]
+        matches = _exact_matches(old_reqs, raw_reqs)
         new_list: list[Requirement] = []
-        for req in extracted[key][0]:
+        for idx, req in enumerate(raw_reqs):
             new_req = req.model_copy(deep=True)
-            prior = matching.get(new_req.id)
-            same_item = (
-                prior is not None
-                and _identity_text(prior.feature) == _identity_text(new_req.feature)
-                and _identity_text(prior.original_text) == _identity_text(new_req.original_text)
-            )
+            prior = matches.get(idx)
             proposed = new_req.id.strip() or "REQ"
-            if same_item and proposed not in used:
-                chosen = proposed
+            if prior is not None:
+                chosen = prior.id
             elif proposed not in reserved and proposed not in used:
                 chosen = proposed
             else:
-                # 고정 형식의 충돌 회피 접미사. 이전 버전의 ID도 사용하지 않는다.
                 number = 1
                 while f"{proposed}-INC-{number:03d}" in reserved | used:
                     number += 1
                 chosen = f"{proposed}-INC-{number:03d}"
                 new_req.validation_warnings.append(
                     f"증분 추출 ID 충돌/재사용 방지: '{proposed}' → '{chosen}'. "
-                    "이전 요구사항과 같은 항목인지 확인이 필요합니다."
+                    "기존 요구사항과 같은 항목인지 확인이 필요합니다."
                 )
+            if chosen in used:
+                raise ValueError(f"새 요구사항 ID를 중복 배정했습니다: {chosen}")
             original_id = new_req.id
             new_req.id = chosen
             used.add(chosen)
             for index, atom in enumerate(new_req.atomic_requirements, start=1):
                 atom.parent_requirement_id = chosen
                 if chosen != original_id:
-                    # 기존 원자 ID가 부모 ID를 앞에 포함하는 경우에만 접두사를 치환.
-                    # 그 외 ID는 안전하게 새 부모 기반으로 생성한다.
                     if original_id and (atom.id == original_id or atom.id.startswith(original_id + "-")):
                         atom.id = chosen + atom.id[len(original_id):]
                     else:
                         atom.id = f"{chosen}-A{index}"
             new_list.append(new_req)
         out[key] = new_list
-    # 재사용 ID와 충돌하지 않는지 전체 목록을 고려해 마지막으로 보장한다.
+
     reused = {
         r.id for change in diff.changes if change.status == "unchanged" and change.old is not None
         for r in previous_by_unit[_key(change.old)]
@@ -223,7 +254,6 @@ def _resolve_new_ids(
     if duplicates:
         raise ValueError(f"기존 요구사항과 신규 요구사항 ID 충돌: {sorted(duplicates)}")
 
-    # 관계 필드는 LLM의 이전 ID를 참조할 수 있다. 변경된 ID를 모호하게 추론하지 않는다.
     valid_ids = reused | used
     for items in out.values():
         for req in items:
@@ -237,7 +267,6 @@ def _resolve_new_ids(
                     )
             req.relations = safe_relations
     return out
-
 
 def incremental_extract_requirements(
     old_file: str | Path,
@@ -290,15 +319,27 @@ def incremental_extract_requirements(
                 reused_ids.append(req.id)
             continue
         assert change.new is not None
+        old_reqs = previous_by_unit[_key(change.old)] if change.old is not None else []
+        raw_reqs = extracted[_key(change.new)][0]
+        exact = _exact_matches(old_reqs, raw_reqs)
+        matched_old_ids = {r.id for r in exact.values()}
+        # 슬라이드가 바뀌어도 실제 내용이 동일한 요구사항은 이전 객체·ID를 유지한다.
+        # 바뀌거나 없어진 항목만 후속 분석 무효화 대상으로 표시한다.
         if change.old is not None:
-            retired = [req.id for req in previous_by_unit[_key(change.old)]]
+            retired = [req.id for req in old_reqs if req.id not in matched_old_ids]
             replaced_ids.extend(retired)
             removed_ids.extend(retired)
         new_usages = extracted[_key(change.new)][1]
-        for req in resolved[_key(change.new)]:
-            anchored = _anchor_new(req, change.new, source_document)
-            merged.append(anchored)
-            extracted_ids.append(anchored.id)
+        for idx, req in enumerate(resolved[_key(change.new)]):
+            if idx in exact:
+                assert change.old is not None
+                old_req = exact[idx]
+                merged.append(_reuse(old_req, change.old, change.new, source_document))
+                reused_ids.append(old_req.id)
+            else:
+                anchored = _anchor_new(req, change.new, source_document)
+                merged.append(anchored)
+                extracted_ids.append(anchored.id)
         usages.extend(new_usages)
 
     # 방어적 최종 검사: 병합 결과의 ID는 반드시 모두 달라야 한다.
