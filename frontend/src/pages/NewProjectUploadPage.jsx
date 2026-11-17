@@ -50,15 +50,17 @@ export default function NewProjectUploadPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header showBack onBack={() => navigate("/project")} overlay />
+      <Header showBack onBack={() => navigate("/project")} overlay wide />
 
       <PageHero
         eyebrow="NEW PROJECT · 2 / 2"
         title={name}
         description="기획서와 코드 폴더를 함께 올리면 프로젝트가 만들어져요."
+        wide
       />
 
-      <main className="relative mx-auto -mt-16 max-w-3xl px-6 pb-20">
+      {/* 헤더·제목은 다른 화면과 같은 1320px, 업로드 카드는 읽기 좋은 폭으로 제목과 같은 왼쪽 선에 맞춘다 */}
+      <main className="relative mx-auto -mt-16 max-w-[1320px] px-6 pb-20 *:max-w-3xl">
         <Card className="animate-rise p-6 sm:p-8">
           <div className="grid gap-5 sm:grid-cols-2">
             <UploadDropzone
