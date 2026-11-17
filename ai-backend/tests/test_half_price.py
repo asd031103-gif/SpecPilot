@@ -125,3 +125,32 @@ def test_api_half_price_run_rejudge_and_restart(api_client, fake_llm, thinktree,
     p = client.get(f"/projects/{pid}").json()
     assert p["status"] == "error" and "이어서 실행" in p["error"] and p["progress"]["run"]["batch"] is True
     session.close()
+
+
+def test_api_verify_many_now_judges_only_the_given_requirements(api_client, fake_llm, thinktree, tmp_path, no_reuse):
+    """검증 결과 탭의 [남은 N개 판정]: 고른 요구사항만 바로(정가) 판정한다."""
+    import specpilot.api.main as api
+    from specpilot.db.models import LLMCallRow
+
+    client = api_client
+    spring, _, _ = thinktree
+    spec = ("# 회원가입\n\n- REQ-001: 이미 가입된 이메일로 가입하면 '이미 가입된 이메일입니다.' 를 표시한다.\n"
+            "- REQ-002: 비밀번호가 8자 미만이면 오류를 표시한다.\n")
+    pid = client.post("/projects", data={"name": "남은 판정"}, files={
+        "spec": ("spec.md", spec.encode("utf-8"), "text/markdown"),
+        "code_zip": ("code.zip", _zip_dir(spring, tmp_path / "code.zip").read_bytes(), "application/zip"),
+    }).json()["id"]
+    assert client.post(f"/projects/{pid}/run", json={"stages": ["extract", "checklist"]}).status_code == 202
+
+    r = client.post(f"/projects/{pid}/requirements/verify-many", json={"ids": ["REQ-001"], "batch": False})
+    assert r.status_code == 202
+    p = client.get(f"/projects/{pid}").json()
+    assert p["status"] == "done", p["error"]
+    status = {q["id"]: q["status"] for q in client.get(f"/projects/{pid}/requirements").json()["requirements"]}
+    assert status["REQ-001"] != "미판정" and status["REQ-002"] == "미판정"   # 고르지 않은 것은 그대로
+    session = api.get_session()
+    try:
+        calls = session.query(LLMCallRow).filter_by(project_id=pid, stage="verify").all()
+        assert calls and not any(c.batch for c in calls)                    # 반값(배치)이 아니다
+    finally:
+        session.close()

@@ -81,13 +81,17 @@ export function getEstimates(id) {
   return request(`/projects/${id}/estimates`);
 }
 
-// 고른 요구사항들을 반값으로 다시 판정 (백그라운드). 진행은 getProject 의 progress 로 본다
-export function verifyManyHalfPrice(id, ids) {
+// 고른 요구사항들을 판정 (백그라운드, batch 면 반값). 진행은 getProject 의 progress 로 본다
+export function verifyMany(id, ids, { batch = false } = {}) {
   return request(`/projects/${id}/requirements/verify-many`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ids, batch: true }),
+    body: JSON.stringify({ ids, batch }),
   });
+}
+
+export function verifyManyHalfPrice(id, ids) {
+  return verifyMany(id, ids, { batch: true });
 }
 
 export function getRequirements(id) {

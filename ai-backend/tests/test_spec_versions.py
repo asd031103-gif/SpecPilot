@@ -206,3 +206,4 @@ def test_api_apply_half_price_sends_changed_pages_in_one_batch(api_client, fake_
         assert calls == 3
     finally:
         session.close()
+

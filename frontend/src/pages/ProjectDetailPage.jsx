@@ -54,8 +54,9 @@ import {
   PROJECT_STATUS_TONE,
   VERIFICATION_STATUS_TONE,
   SIDE_NAV,
+  NAV_GROUP_LABEL,
 } from "../data/mockData";
-import { updateProject, deleteProject, getEvidence, downloadTestSpec, getEstimates, verifyManyHalfPrice, applySpecVersion } from "../api/analysis";
+import { updateProject, deleteProject, getEvidence, downloadTestSpec, getEstimates, verifyMany, verifyManyHalfPrice, applySpecVersion } from "../api/analysis";
 import { useAnalysisProject } from "../hooks/useAnalysisProject";
 import { specScreenOf, verdictReasonText } from "../utils/requirementArea";
 
@@ -92,7 +93,7 @@ function EmptyState({ icon: Icon, title, description, actionLabel, onAction }) {
 
 // 탭마다 그 탭을 채우는 단계만 돌리는 버튼. 다른 단계가 도는 동안에는 진행 상황을 보여 주고 막아 둔다.
 // onRunHalf: 반값 분석으로 실행 (비용 절반, 단계마다 보통 수 분~1시간). fullCost: 정가 예상 비용 (모르면 null)
-function StageAction({ title, description, actionLabel, onRun, onRunHalf, fullCost, running: busy, progress, blockedReason, warning }) {
+function StageAction({ title, description, actionLabel, onRun, onRunHalf, fullCost, running: busy, progress, blockedReason, warning, extra }) {
   const batchLine = busy ? batchStatusText(progress) : null;
   const start = (half) => {
     if (warning && !window.confirm(warning)) return;
@@ -108,6 +109,7 @@ function StageAction({ title, description, actionLabel, onRun, onRunHalf, fullCo
             : blockedReason || description}
         </p>
         {batchLine && <p className="mt-1 text-xs font-medium text-amber-600">⏳ {batchLine}</p>}
+        {!busy && extra}
       </div>
       <div className="shrink-0">
         <RunChoice label={actionLabel} fullCost={fullCost} onRun={() => start(false)}
@@ -983,6 +985,21 @@ export default function ProjectDetailPage() {
   const needChecklist = counts.checklist > 0 ? "" : "요구사항 분석을 먼저 실행해 주세요.";
   const judgedCount = (requirements?.requirements ?? []).filter((r) => r.status && r.status !== NOT_VERIFIED).length;
   const unjudgedCount = (requirements?.requirements?.length ?? 0) - judgedCount;
+  const unjudgedIds = (requirements?.requirements ?? []).filter((r) => !r.status || r.status === NOT_VERIFIED).map((r) => r.id);
+  // 판정을 한 적이 있고 아직 안 한 요구사항이 남았으면 [남은 N개 판정]이 기본 버튼이다
+  const judgeRemaining = hasVerifications && unjudgedIds.length > 0;
+  const remainingCost = estimates?.verify != null && requirements?.requirements?.length
+    ? (estimates.verify * unjudgedIds.length) / requirements.requirements.length : null;
+  const judgeMany = async (batch) => {
+    try { await verifyMany(proj.id, unjudgedIds, { batch }); await reloadResults(); }
+    catch (e) { window.alert(e.message); }
+  };
+  // 메뉴의 분석 순서: 끝난 단계는 ✓
+  const stepDone = {
+    requirements: counts.checklist > 0,
+    results: judgedCount > 0 && unjudgedCount === 0,
+    tests: (testCases?.length ?? 0) > 0,
+  };
   // 요구사항 분석 줄에 "화면 68 · 예외 23 …" 처럼 유형별 개수를 붙인다
   const typeCounts = countBy(requirements?.requirements ?? [], (r) => r.requirement_type);
   const typeSummary = Object.entries(typeCounts)
@@ -1019,14 +1036,18 @@ export default function ProjectDetailPage() {
               {mini ? <PanelLeftOpen className="h-4 w-4" /> : <><PanelLeftClose className="h-4 w-4" />메뉴 접기</>}
             </button>
             <nav className="flex gap-1 overflow-x-auto lg:flex-col">
-              {navItems.map((item) => {
+              {navItems.map((item, i) => {
                 const Icon = ICONS[item.icon];
                 const active = activeNav === item.key;
+                const groupStart = item.group && navItems[i - 1]?.group !== item.group;
                 return (
                   <div key={item.key} className="contents">
                     {item.key === "settings" && (
                       <span className="mx-2 my-1 hidden h-px bg-slate-100 lg:block" />
                     )}
+                    {groupStart && (mini
+                      ? <span className="mx-2 my-1 hidden h-px bg-slate-100 lg:block" />
+                      : <p className="mt-3 hidden px-3 pb-1 text-[11px] font-semibold text-slate-400 lg:block">{NAV_GROUP_LABEL[item.group]}</p>)}
                     <button
                       title={item.label}
                       onClick={() => {
@@ -1040,8 +1061,18 @@ export default function ProjectDetailPage() {
                           : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
                       }`}
                     >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span className={`whitespace-nowrap ${mini ? "lg:hidden" : ""}`}>{item.label}</span>
+                      {item.step ? (
+                        <span className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                          stepDone[item.key] ? "bg-emerald-500 text-white" : active ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-500"}`}>
+                          {stepDone[item.key] ? <Check className="h-3 w-3" strokeWidth={3} /> : item.step}
+                        </span>
+                      ) : (
+                        <Icon className="h-4 w-4 shrink-0" />
+                      )}
+                      <span className={`min-w-0 text-left ${mini ? "lg:hidden" : ""}`}>
+                        <span className="block whitespace-nowrap">{item.label}</span>
+                        {item.desc && <span className="hidden whitespace-nowrap text-[11px] font-normal text-slate-400 lg:block">{item.desc}</span>}
+                      </span>
                     </button>
                   </div>
                 );
@@ -1208,10 +1239,20 @@ export default function ProjectDetailPage() {
                       ? `요구사항 ${judgedCount + unjudgedCount}개 중 ${judgedCount}개 판정함 · 요구사항마다 관련 화면과 코드를 골라 판정해요.`
                       : "요구사항마다 관련 화면과 코드를 골라 구현 여부를 판정해요. 결과는 바로 아래에 채워져요."
                   }
-                  actionLabel={hasVerifications ? "다시 판정" : "판정 시작"}
-                  onRun={() => runStages(["verify"])}
-                  onRunHalf={() => runStages(["verify"], { batch: true })}
-                  fullCost={estimates?.verify ?? null}
+                  actionLabel={judgeRemaining ? `남은 ${unjudgedIds.length}개 판정` : hasVerifications ? "다시 판정" : "판정 시작"}
+                  onRun={() => (judgeRemaining ? judgeMany(false) : runStages(["verify"]))}
+                  onRunHalf={() => (judgeRemaining ? judgeMany(true) : runStages(["verify"], { batch: true }))}
+                  fullCost={judgeRemaining ? remainingCost : estimates?.verify ?? null}
+                  extra={judgeRemaining && (
+                    <button
+                      onClick={() => {
+                        if (window.confirm("판정한 것까지 모두 처음부터 다시 판정해요. 계속할까요?")) runStages(["verify"]);
+                      }}
+                      className="mt-1.5 text-xs font-medium text-slate-500 underline-offset-2 hover:text-blue-600 hover:underline"
+                    >
+                      모두 처음부터 다시 판정
+                    </button>
+                  )}
                   running={running}
                   progress={proj.progress}
                   blockedReason={needChecklist}

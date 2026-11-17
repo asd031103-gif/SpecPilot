@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import logging
 import shutil
@@ -73,7 +74,7 @@ class RunRequest(BaseModel):
 
 class VerifyManyRequest(BaseModel):
     ids: list[str]
-    batch: bool = True                    # 지금은 반값만 (바로 판정은 화면이 요구사항마다 /verify 를 부른다)
+    batch: bool = True                    # 반값 분석. False 면 바로 판정 (검증 결과 탭의 [남은 N개 판정])
 
 
 class SpecApplyRequest(BaseModel):
@@ -449,28 +450,33 @@ def run_estimates(project_id: int, current_user_id: int = Depends(get_current_us
         session.close()
 
 
-def _verify_many(project_id: int, ids: list[str]) -> None:
-    """백그라운드: 고른 요구사항들을 반값으로 다시 판정한다. 끝난 요구사항부터 저장한다."""
+def _verify_many(project_id: int, ids: list[str], batch: bool = True) -> None:
+    """백그라운드: 고른 요구사항들을 판정한다 (batch 면 반값). 끝난 요구사항부터 저장한다."""
     session = get_session()
-    tracker = _Progress(project_id, {"stages": ["rejudge"], "batch": True, "ids": ids})
+    tracker = _Progress(project_id, {"stages": ["rejudge"], "batch": batch, "ids": ids})
     try:
         project = repo.get_project(session, project_id)
         result = repo.load_result(session, project_id)
-        tracker.stage("rejudge", 0, len(ids), "배치로 보낼 요청을 모으는 중")
-        collector = batching.BatchCollector(store=repo.DbBatchStore(get_session, project_id), on_status=tracker.batch)
+        if batch:
+            tracker.stage("rejudge", 0, len(ids), "배치로 보낼 요청을 모으는 중")
+            collector = batching.BatchCollector(store=repo.DbBatchStore(get_session, project_id), on_status=tracker.batch)
+            active, workers = collector.active(), max(1, len(ids))   # 배치는 모두 동시에 출발해야 한 번에 묶인다
+        else:
+            tracker.stage("rejudge", 0, len(ids), "판정 중")
+            active, workers = contextlib.nullcontext(), max(1, min(DEFAULT_PARALLEL, len(ids)))
 
         def one(rid: str):
             own = copy.deepcopy(result)   # verify_one 은 결과를 고치므로 요구사항마다 따로
             return rid, own, verify_one(own, rid, project.code_root, project.scope_paths or None)
 
         failed: list[str] = []
-        with collector.active(), ThreadPoolExecutor(max_workers=max(1, len(ids))) as pool:
+        with active, ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [batching.submit_with_context(pool, one, rid) for rid in ids]
             for n, fut in enumerate(as_completed(futures), start=1):
                 try:
                     rid, own, usages = fut.result()
                 except Exception as err:  # noqa: BLE001 - 하나가 실패해도 나머지는 저장한다
-                    log.exception("반값 다시 판정 실패")
+                    log.exception("다시 판정 실패")
                     failed.append(str(err)[:200])
                     continue
                 repo.save_requirement_verification(session, project_id, own, rid, usages)
@@ -481,7 +487,7 @@ def _verify_many(project_id: int, ids: list[str]) -> None:
         else:
             repo.set_status(session, project_id, "done", progress={"stage": "done", "done": 1, "total": 1, "message": "완료"})
     except Exception as err:  # noqa: BLE001
-        log.exception("반값 다시 판정 실패 (project %s)", project_id)
+        log.exception("다시 판정 실패 (project %s)", project_id)
         repo.set_status(session, project_id, "error", error=f"{type(err).__name__}: {err}")
     finally:
         session.close()
@@ -490,7 +496,7 @@ def _verify_many(project_id: int, ids: list[str]) -> None:
 @app.post("/projects/{project_id}/requirements/verify-many", status_code=202)
 def verify_many(project_id: int, body: VerifyManyRequest, background: BackgroundTasks,
                 current_user_id: int = Depends(get_current_user_id)) -> dict:
-    """고른 요구사항들을 반값으로 다시 판정한다 (백그라운드). 진행은 /projects/{id} 의 progress 로 본다."""
+    """고른 요구사항들을 판정한다 (백그라운드, batch 면 반값). 진행은 /projects/{id} 의 progress 로 본다."""
     session = get_session()
     try:
         project = _project_or_404(session, project_id, current_user_id)
@@ -500,10 +506,10 @@ def verify_many(project_id: int, body: VerifyManyRequest, background: Background
         if not ids:
             raise HTTPException(400, "다시 판정할 요구사항이 없어요")
         repo.set_status(session, project_id, "running", progress={
-            "stage": "rejudge", "done": 0, "total": len(ids), "message": "대기", "run": {"stages": ["rejudge"], "batch": True, "ids": ids}})
+            "stage": "rejudge", "done": 0, "total": len(ids), "message": "대기", "run": {"stages": ["rejudge"], "batch": body.batch, "ids": ids}})
     finally:
         session.close()
-    background.add_task(_verify_many, project_id, ids)
+    background.add_task(_verify_many, project_id, ids, body.batch)
     return {"id": project_id, "status": "running", "ids": ids}
 
 
