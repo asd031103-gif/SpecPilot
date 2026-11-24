@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from specpilot.llm import batching
 from specpilot.config import DEFAULT_PARALLEL
@@ -94,9 +95,10 @@ def split_document(text: str, max_chars: int = MAX_PART_CHARS) -> list[str]:
 
 
 def _part_block(index: int, total: int, part: str, source_document: str) -> str:
-    # 프롬프트가 source_document/source_location을 채울 수 있도록 문서명을 전달한다.
+    # 파일명은 버전마다 다르므로(spec.pptx, v2.pptx) 그대로 넣으면 내용이 같아도 응답 재사용 캐시를 못 쓴다.
+    # 그래서 확장자만 살린 고정 이름을 쓴다. 요구사항의 source_document 는 서버가 실제 이름으로 붙인다.
     return (
-        f"[원본 문서: {source_document}]\n"
+        f"[원본 문서: spec{Path(source_document).suffix.lower()}]\n"
         f"[기획서 {index}/{total} 부분]\n"
         f"---\n{part}\n---"
     )

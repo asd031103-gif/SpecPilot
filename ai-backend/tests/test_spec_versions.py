@@ -217,3 +217,28 @@ def test_api_apply_half_price_sends_changed_pages_in_one_batch(api_client, fake_
     finally:
         session.close()
 
+
+
+def test_api_delete_project_removes_spec_versions(api_client, fake_llm, tmp_path):
+    """기획서 버전 기록이 남으면 Postgres 외래키 때문에 프로젝트 삭제가 500 으로 실패했다."""
+    import specpilot.api.main as api
+    from specpilot.db.models import SpecVersionRow
+
+    client = api_client
+    pid = _project(client, tmp_path)
+    client.post(f"/projects/{pid}/spec", files={"spec": ("v2.md", V2.encode("utf-8"), "text/markdown")})
+    assert client.delete(f"/projects/{pid}").status_code == 204
+    session = api.get_session()
+    try:
+        assert session.query(SpecVersionRow).filter_by(project_id=pid).count() == 0
+    finally:
+        session.close()
+
+
+def test_extract_request_does_not_depend_on_version_filename():
+    """기획서 버전 파일명이 달라도 같은 조각이면 같은 요청이라 응답 재사용 캐시를 쓴다."""
+    from specpilot.requirements.extractor import _part_block
+
+    first = _part_block(1, 2, "내용", "spec.pptx")
+    assert "[원본 문서: spec.pptx]" in first   # 처음 분석 때 쌓인 캐시도 그대로 쓴다
+    assert _part_block(1, 2, "내용", "v2.pptx") == first

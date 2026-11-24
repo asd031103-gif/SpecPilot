@@ -58,7 +58,7 @@ def update_project(session: Session, project_id: int, name: str) -> Project | No
 
 
 def delete_project(session: Session, project_id: int) -> None:
-    for table in (RequirementRow, ChecklistItemRow, VerificationRow, TestCaseRow, LLMCallRow, CodeVersionRow, LLMBatchRow):
+    for table in (RequirementRow, ChecklistItemRow, VerificationRow, TestCaseRow, LLMCallRow, CodeVersionRow, SpecVersionRow, LLMBatchRow):
         session.execute(delete(table).where(table.project_id == project_id))
     session.execute(delete(Project).where(Project.id == project_id))
     session.commit()

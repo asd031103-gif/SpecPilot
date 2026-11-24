@@ -59,8 +59,8 @@ export default function NewProjectUploadPage() {
         wide
       />
 
-      {/* 헤더·제목은 다른 화면과 같은 1320px, 업로드 카드는 읽기 좋은 폭으로 제목과 같은 왼쪽 선에 맞춘다 */}
-      <main className="relative mx-auto -mt-16 max-w-[1320px] px-6 pb-20 *:max-w-3xl">
+      {/* 헤더·제목은 다른 화면과 같은 1320px, 업로드 카드는 읽기 좋은 폭으로 가운데에 둔다 */}
+      <main className="relative mx-auto -mt-16 max-w-[1320px] px-6 pb-20 *:mx-auto *:max-w-3xl">
         <Card className="animate-rise p-6 sm:p-8">
           <div className="grid gap-5 sm:grid-cols-2">
             <UploadDropzone

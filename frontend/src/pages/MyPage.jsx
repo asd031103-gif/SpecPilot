@@ -110,8 +110,8 @@ export default function MyPage() {
         wide
       />
 
-      {/* 헤더·제목은 다른 화면과 같은 1320px, 카드는 읽기 좋은 폭으로 제목과 같은 왼쪽 선에 맞춘다 */}
-      <main className="relative mx-auto -mt-16 w-full max-w-[1320px] flex-1 space-y-6 px-6 pb-20 *:max-w-4xl">
+      {/* 헤더·제목은 다른 화면과 같은 1320px, 카드는 읽기 좋은 폭으로 가운데에 둔다 */}
+      <main className="relative mx-auto -mt-16 w-full max-w-[1320px] flex-1 space-y-6 px-6 pb-20 *:mx-auto *:max-w-4xl">
         {/* 프로필 */}
         <Card as="section" className="flex animate-rise items-center gap-5 p-6">
           <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-linear-to-br from-blue-500 to-indigo-600 text-xl font-semibold text-white shadow-lg shadow-blue-600/30">

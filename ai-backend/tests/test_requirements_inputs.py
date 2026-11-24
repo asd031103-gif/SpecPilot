@@ -92,7 +92,7 @@ def test_extractor_keeps_uploaded_filename_and_page(fake_llm):
 
     assert requirements[0].source_document == "요구사항서.docx"
     assert requirements[0].source_location == "p.12"
-    assert "[원본 문서: 요구사항서.docx]" in fake_llm.calls[0]["text"]
+    assert "[원본 문서: spec.docx]" in fake_llm.calls[0]["text"]   # 요청에는 고정 이름, 결과에는 실제 파일명
 
 
 def test_a_signup_password_rule_is_structured_without_losing_values(fake_llm):

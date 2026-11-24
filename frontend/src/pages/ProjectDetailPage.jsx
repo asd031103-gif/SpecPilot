@@ -149,10 +149,17 @@ function DetailList({ label, items }) {
   );
 }
 
-function FlowCard({ label, text }) {
+// screen: 기획서 화면 이름. 조건이 '항상'이어도 어느 화면 얘기인지 보이게 붙인다 (조건에 이미 들어 있으면 생략)
+function FlowCard({ label, text, screen }) {
+  const showScreen = screen && !(text ?? "").includes(screen);
   return (
     <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
       <p className="text-[11px] font-semibold text-slate-400">{label}</p>
+      {showScreen && (
+        <span className="mt-1.5 inline-block rounded-md bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-500 ring-1 ring-inset ring-slate-200">
+          {screen} 화면
+        </span>
+      )}
       <p className="mt-1 text-sm text-slate-700">{text || "-"}</p>
     </div>
   );
@@ -207,7 +214,7 @@ function ExtractedDetail({ req, specChange, onOpenResults, onOpenJudge }) {
       )}
 
       <div className="grid items-stretch gap-2 sm:grid-cols-[1fr_auto_1fr_auto_1fr]">
-        <FlowCard label="언제" text={req.condition} />
+        <FlowCard label="언제" text={req.condition} screen={req.screen} />
         <ArrowRight className="hidden h-4 w-4 self-center text-slate-300 sm:block" />
         <FlowCard label="무엇을" text={req.action} />
         <ArrowRight className="hidden h-4 w-4 self-center text-slate-300 sm:block" />
